@@ -25,7 +25,7 @@
 - [ ] `npm test`：当前 **74 通过、1 跳过**。
 - [ ] `npm run typecheck` 通过。
 - [ ] `npm pack --dry-run -w @dshq/cli` 能看到 `dist/web/index.html`。
-- [ ] `npm pack --dry-run -w @dshq/dsh-plugin` 能看到 `dist/index.js`、`dist/client.js`、`icon.svg`。
+- [ ] `npm pack --dry-run -w @dshq/dsh-plugin` 能看到 `dist/index.js`、`dist/client.js`、`icon.png`。
 
 > `@dshq/dsh-plugin` 的 `dsh` 元数据已经带 `engines.dsh`、`client` 和 `icon`；CLI 的 `findWebDist` 会优先找发布包里的 `dist/web`。
 
@@ -167,7 +167,7 @@ dsh plugin --profile web add @dshq/dsh-plugin
 当前 `github.com/Seramys/dshq` 是 monorepo，根 `package.json` 是 `private: true`，**不能**直接把仓库根当成插件安装。两条路：
 
 1. **推荐**：只走 npm，用户输入 `@dshq/dsh-plugin`；
-2. 想要 GitHub 安装：新建一个 `dshq-plugin` 仓库，根目录放构建后的 `package.json` + `dist` + `icon.svg` + `dsh` 字段；或在 monorepo 根加标准 `dsh.bundle` 清单（参考 dsh-web 仓库的根 `dsh.bundle`）。
+2. 想要 GitHub 安装：新建一个 `dshq-plugin` 仓库，根目录放构建后的 `package.json` + `dist` + `icon.png` + `dsh` 字段；或在 monorepo 根加标准 `dsh.bundle` 清单（参考 dsh-web 仓库的根 `dsh.bundle`）。
 
 ---
 
@@ -188,7 +188,7 @@ dsh plugin --profile web add @dshq/dsh-plugin
 - 构建：通过。
 - 测试：74 通过、1 跳过。
 - CLI tarball 已包含 `dist/web`。
-- 插件 tarball 已包含 `dist` + `icon.svg`。
+- 插件 tarball 已包含 `dist` + `icon.png`。
 - 插件 `dsh` 元数据已带 `engines.dsh`、`client`、`icon`。
 - 待办：npm `@dshq` org / 登录；替换 `Seramys`；市场收录。
 
@@ -218,7 +218,7 @@ DSH 的安装逻辑只看 `package.json` 的 `dsh.bundle`：
 
 ```json
 {
-  "files": ["dist", "cordis.patch.yml", "icon.svg"],
+  "files": ["dist", "cordis.patch.yml", "icon.png"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" }
   }

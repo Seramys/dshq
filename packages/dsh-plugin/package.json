@@ -1,6 +1,6 @@
 {
   "name": "@dshq/dsh-plugin",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
@@ -16,7 +16,7 @@
   "files": [
     "dist",
     "cordis.patch.yml",
-    "icon.svg"
+    "icon.png"
   ],
   "scripts": {
     "build": "tsup && node ../../scripts/wrap-client.mjs @dshq/dsh-plugin dist/client.cjs dist/client.js"
@@ -41,9 +41,9 @@
     "react": ">=19"
   },
   "dependencies": {
-    "@dshq/cli": "0.1.2",
-    "@dshq/core": "0.1.2",
-    "@dshq/registry": "0.1.2"
+    "@dshq/cli": "0.1.3",
+    "@dshq/core": "0.1.3",
+    "@dshq/registry": "0.1.3"
   },
   "license": "MIT",
   "engines": {
@@ -81,5 +81,5 @@
     "ci",
     "dshq"
   ],
-  "icon": "icon.svg"
+  "icon": "icon.png"
 }
