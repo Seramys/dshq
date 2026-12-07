@@ -31,4 +31,11 @@ describe('doctor', () => {
     expect(result.findings.some((item) => item.ruleId === 'effects/no-leak-on-unload')).toBe(true)
     expect(result.findings.some((item) => item.ruleId === 'security/no-unsafe-spawn')).toBe(true)
   })
+
+  it('resolves host packages and the settings service without a false failure', async () => {
+    const result = await doctor({ pluginDir: example('host-import-plugin'), allowUntested: true })
+    expect(result.findings.some((item) => item.ruleId === 'runtime/load')).toBe(false)
+    expect(result.findings.some((item) => item.ruleId === 'graph/missing-service')).toBe(false)
+    expect(result.report.badge).toBe('clean')
+  })
 })

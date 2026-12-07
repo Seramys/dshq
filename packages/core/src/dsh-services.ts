@@ -88,6 +88,7 @@ export const DSH_SERVICES: ReadonlySet<string> = new Set([
   'sessionTitle',
   'sessionToolResults',
   'sessions',
+  'settings',
   'settingsController',
   'shell',
   'shellEnv',

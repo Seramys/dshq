@@ -1,3 +1,7 @@
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import os from 'node:os'
+import path from 'node:path'
 import { createJiti } from 'jiti'
 import type {
   EffectKind,
@@ -11,6 +15,81 @@ export interface SimulationResult {
   ledger: EffectLedger
   applied: boolean
   error?: string
+}
+
+/**
+ * 宿主包（`@deepseek-ai/*`）不在插件自己的 node_modules 里，而是由 DSH 运行时提供。
+ * mock 运行时直接 import 插件入口时，Node 解析不到它们，会把正常插件误判成
+ * `runtime/load` 失败（69 / broken）。这里找出可用的宿主包根目录，交给 jiti 的
+ * alias 解析，让插件像在真实 DSH 里一样拿到这些模块。
+ */
+function hostRoots(): string[] {
+  const roots: string[] = []
+  const push = (root: string | undefined) => {
+    if (!root) return
+    try {
+      const resolved = realpathSync(root)
+      if (existsSync(path.join(resolved, '@deepseek-ai')) && !roots.includes(resolved)) {
+        roots.push(resolved)
+      }
+    } catch {
+      // 目录不存在或不可读：跳过。
+    }
+  }
+
+  // 1. dshq 自己安装的依赖（开发仓库、全局 CLI、插件包都可能带一份）。
+  try {
+    const require = createRequire(import.meta.url)
+    push(path.dirname(require.resolve('@dshq/core/package.json')).replace(/[\\/]@dshq[\\/]core$/, ''))
+  } catch {
+    // 没有 @dshq/core 的解析路径时继续。
+  }
+  push(path.join(process.cwd(), 'node_modules'))
+  push(path.join(path.dirname(process.execPath), '..', 'lib', 'node_modules'))
+
+  // 2. 本机已有的 DSH 安装（dshq 缓存、桌面版、全局 npm）。
+  const caches = [
+    process.env.DSHQ_DSH_CACHE,
+    path.join(os.homedir(), '.dshq', 'dsh-cache'),
+  ].filter(Boolean) as string[]
+  for (const cache of caches) {
+    try {
+      for (const entry of readdirSync(cache)) {
+        push(path.join(cache, entry, 'node_modules'))
+      }
+    } catch {
+      // 缓存目录不存在。
+    }
+  }
+
+  return roots
+}
+
+/** `@deepseek-ai/x` → 第一个能找到它的宿主 node_modules 里的绝对路径。 */
+function buildHostAliases(roots: string[]): Record<string, string> {
+  const aliases: Record<string, string> = {}
+  for (const root of roots) {
+    const scope = path.join(root, '@deepseek-ai')
+    let names: string[] = []
+    try {
+      names = readdirSync(scope)
+    } catch {
+      continue
+    }
+    for (const name of names) {
+      const specifier = `@deepseek-ai/${name}`
+      if (aliases[specifier]) continue
+      const dir = path.join(scope, name)
+      try {
+        // 让 jiti 走包自己的 exports/main，而不是猜文件。
+        const require = createRequire(path.join(dir, 'package.json'))
+        aliases[specifier] = require.resolve(dir)
+      } catch {
+        if (existsSync(path.join(dir, 'package.json'))) aliases[specifier] = dir
+      }
+    }
+  }
+  return aliases
 }
 
 /** 只有这些注册项重复才是错误；事件/config/子插件允许多份。 */
@@ -249,10 +328,12 @@ export async function simulatePlugin(
   let error: string | undefined
 
   try {
+    const aliases = buildHostAliases(hostRoots())
     const jiti = createJiti(import.meta.url, {
       interopDefault: true,
       moduleCache: false,
       fsCache: false,
+      ...(Object.keys(aliases).length ? { alias: aliases } : {}),
     })
     const mod = (await jiti.import(analysis.entry)) as Record<string, unknown>
     const apply =

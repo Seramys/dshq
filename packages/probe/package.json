@@ -1,6 +1,6 @@
 {
   "name": "@dshq/probe",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "main": "index.js",
   "description": "DSHQ probe injected into a temporary DSH profile.",
