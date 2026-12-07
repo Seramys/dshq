@@ -1,6 +1,6 @@
 {
   "name": "@dshq/dsh-plugin",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
@@ -34,22 +34,22 @@
         "@deepseek-ai/dsh-client-ui-settings"
       ]
     },
-    "description": "DSHQ — DSH plugin quality gate: real load/unload, effect ledger, score and CI verdict."
+    "description": "DSHQ —— DSH 插件质量门禁：真实加载/卸载、effect 泄漏、质量分与 CI 判定。"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh": ">=0.2.2-rc.5",
     "react": ">=19"
   },
   "dependencies": {
-    "@dshq/cli": "0.1.1",
-    "@dshq/core": "0.1.1",
-    "@dshq/registry": "0.1.1"
+    "@dshq/cli": "0.1.2",
+    "@dshq/core": "0.1.2",
+    "@dshq/registry": "0.1.2"
   },
   "license": "MIT",
   "engines": {
     "node": ">=20"
   },
-  "description": "DSHQ — DSH plugin quality gate & certification: real unload, effect ledger, version matrix, CI score and badge.",
+  "description": "DSH 插件质量门禁与认证：在独立进程里真实加载/卸载，检查 effect 泄漏、生命周期、HMR 残留和跨版本矩阵，产出质量分、徽章与 CI 退出码。能启动 ≠ 能卸载。",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
