@@ -1,0 +1,3 @@
+- insert:
+    - id: dshq-panel
+      name: '@dshq/dsh-plugin'

@@ -1,0 +1,13 @@
+{
+  "name": "dsh-broken-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "description": "A deliberately broken DSH plugin: missing service, cycle, unsafe spawn.",
+  "dsh": {
+    "description": "Broken plugin used by dshq tests."
+  },
+  "engines": {
+    "dsh": ">=0.3.0"
+  }
+}

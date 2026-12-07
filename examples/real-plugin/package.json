@@ -1,0 +1,10 @@
+{
+  "name": "dshq-real-demo",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "description": "A real DSH plugin used by dshq integration tests.",
+  "dsh": {
+    "description": "Real DSH demo plugin for dshq."
+  }
+}

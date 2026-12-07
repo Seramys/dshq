@@ -1,0 +1,45 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>size check</title>
+<style>
+  body{margin:0;background:#f5f6fa;font-family:Inter,"Segoe UI",sans-serif;padding:40px}
+  h1{font-size:18px;margin:0 0 6px}
+  p{font-size:12px;color:#667085;margin:0 0 28px}
+  .row{display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap}
+  .cell{background:#fff;border:1px solid #ecedf2;border-radius:14px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .cell span{font-size:11px;color:#98a2b3}
+  canvas{display:block;image-rendering:pixelated}
+  .divider{height:1px;background:#ecedf2;margin:28px 0}
+</style></head>
+<body>
+<h1>小尺寸渲染检查</h1>
+<p>左侧为原始像素尺寸，右侧为 8× 最近邻放大，用来判断 16/24/32px 下的辨识度。</p>
+<div class="row" id="row"></div>
+<script>
+const marks = [
+  ['A 鲸鱼医生','logo-candidates/mark-a-whale.svg'],
+  ['B 体检窗口','logo-candidates/mark-b-window.svg'],
+  ['C q 字母标','logo-candidates/mark-c-q.svg'],
+];
+const sizes = [16,24,32,48];
+const row = document.getElementById('row');
+(async () => {
+  for (const [name, src] of marks) {
+    for (const size of sizes) {
+      const cell = document.createElement('div'); cell.className='cell';
+      const img = new Image();
+      img.src = src;
+      await new Promise(r => { img.onload = r; });
+      const c = document.createElement('canvas');
+      c.width = c.height = size;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, size, size);
+      c.style.width = c.style.height = (size*6)+'px';
+      const label = document.createElement('span');
+      label.textContent = name+' · '+size+'px';
+      cell.append(c,label); row.append(cell);
+    }
+    const d = document.createElement('div'); d.className='divider'; d.style.flexBasis='100%'; row.append(d);
+  }
+})();
+</script>
+</body></html>

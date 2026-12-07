@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>dshq social preview</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1280px;
+    height: 640px;
+    overflow: hidden;
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    color: #17181c;
+    background: #f6f5ff;
+  }
+  .canvas {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    padding: 54px 72px;
+    background:
+      radial-gradient(760px 440px at 86% 12%, rgba(139, 123, 255, .22), transparent 62%),
+      radial-gradient(600px 380px at 100% 100%, rgba(62, 207, 190, .16), transparent 62%),
+      linear-gradient(120deg, #fbfaff 0%, #f2efff 55%, #eefaf8 100%);
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image: radial-gradient(rgba(99, 91, 255, .12) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: linear-gradient(90deg, rgba(0,0,0,.5), transparent 75%);
+  }
+  .watermark {
+    position: absolute;
+    right: 70px;
+    bottom: -60px;
+    width: 330px;
+    opacity: .06;
+    transform: rotate(12deg);
+  }
+  .brand { position: relative; display: flex; align-items: center; gap: 14px; }
+  .brand img {
+    width: 54px; height: 54px;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 6px 18px rgba(35, 43, 64, .10);
+  }
+  .wordmark { font-size: 38px; font-weight: 800; letter-spacing: -.045em; }
+  .wordmark .q { color: #635bff; }
+  .brand-sub {
+    margin-left: 4px; padding-left: 18px;
+    border-left: 1px solid rgba(35, 43, 64, .16);
+    font-size: 12px; font-weight: 700; letter-spacing: .1em; color: #6b7387; line-height: 1.5;
+  }
+  .kicker {
+    position: relative;
+    margin-top: 38px;
+    display: inline-flex; align-items: center; gap: 9px;
+    font-size: 10.5px; font-weight: 800; letter-spacing: .2em; color: #7a6dff;
+  }
+  .kicker::before { content: ""; width: 24px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #635bff, #3ecfbe); }
+  h1 {
+    position: relative;
+    margin: 12px 0 0;
+    font-size: 54px;
+    line-height: 1.14;
+    font-weight: 800;
+    letter-spacing: -.035em;
+  }
+  h1 .accent {
+    background: linear-gradient(100deg, #5b4dff 8%, #8b7bff 46%, #2fbfae 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .lede {
+    position: relative;
+    margin: 16px 0 0;
+    width: 650px;
+    font-size: 16.5px;
+    line-height: 1.6;
+    color: #535c70;
+  }
+  .lede b { color: #232b40; }
+  .cmd {
+    position: relative;
+    margin-top: 22px;
+    display: inline-flex; align-items: center; gap: 10px;
+    height: 44px; padding: 0 16px;
+    border-radius: 12px;
+    background: #17181c;
+    color: #f4f3ff;
+    font-family: Consolas, monospace;
+    font-size: 14px;
+    box-shadow: 0 12px 26px rgba(23, 24, 28, .16);
+  }
+  .cmd .p { color: #3ecfbe; font-weight: 700; }
+  .cmd .flag { color: #a99fff; }
+  .meta { position: relative; margin-top: 18px; display: flex; align-items: center; gap: 12px; font-size: 11px; font-weight: 800; letter-spacing: .12em; color: #8a90a3; }
+  .meta .pill { padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(99,91,255,.2); background: rgba(255,255,255,.6); color: #635bff; }
+
+  .card {
+    position: absolute;
+    right: 64px;
+    top: 96px;
+    width: 392px;
+    padding: 16px 18px;
+    border-radius: 20px;
+    background: rgba(255, 255, 255, .94);
+    border: 1px solid rgba(99, 91, 255, .16);
+    box-shadow: 0 28px 60px rgba(35, 43, 64, .15);
+    transform: rotate(-1.4deg);
+  }
+  .card-head { display: flex; align-items: center; gap: 7px; padding-bottom: 11px; border-bottom: 1px solid #eeecf8; font-size: 11px; font-weight: 700; color: #6b7387; }
+  .dots { display: flex; gap: 4px; }
+  .dots i { width: 7px; height: 7px; border-radius: 50%; background: #e3e0f2; }
+  .dots i:nth-child(1) { background: #ff8a8a; } .dots i:nth-child(2) { background: #ffcf6b; } .dots i:nth-child(3) { background: #3ecfbe; }
+  .tag { margin-left: auto; padding: 3px 7px; border-radius: 999px; background: #f0edff; color: #635bff; font-size: 9px; font-weight: 800; letter-spacing: .08em; }
+  .plugin { display: flex; align-items: center; gap: 10px; padding: 13px 0 10px; }
+  .avatar { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(135deg, #f0edff, #e9fbf8); color: #635bff; font-size: 11px; font-weight: 800; }
+  .plugin b { display: block; font-size: 14px; font-weight: 800; }
+  .plugin small { display: block; margin-top: 2px; font-size: 10px; color: #98a2b3; font-weight: 600; }
+  .clean { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 999px; background: #e9f9f2; color: #0e8a5f; font-size: 10px; font-weight: 800; }
+  .clean i { width: 6px; height: 6px; border-radius: 50%; background: #12b76a; }
+  .score-row { display: flex; align-items: center; gap: 14px; }
+  .ring { width: 82px; height: 82px; border-radius: 50%; background: conic-gradient(#12b76a 0 94%, #edf0f5 94% 100%); display: grid; place-items: center; }
+  .ring-in { width: 62px; height: 62px; border-radius: 50%; background: #fff; display: grid; place-items: center; text-align: center; }
+  .ring strong { display: block; font-size: 22px; line-height: 1; letter-spacing: -.04em; }
+  .ring small { display: block; margin-top: 3px; font-size: 8px; font-weight: 800; letter-spacing: .1em; color: #0e8a5f; }
+  .bars { flex: 1; display: grid; gap: 8px; }
+  .bar { display: grid; grid-template-columns: 42px 1fr 22px; gap: 8px; align-items: center; font-size: 9.5px; font-weight: 700; color: #6b7387; }
+  .bar b { text-align: right; font-size: 10px; color: #232b40; }
+  .track { height: 6px; border-radius: 99px; background: #f0f1f6; overflow: hidden; }
+  .fill { height: 100%; border-radius: 99px; }
+  .matrix { margin-top: 12px; padding-top: 10px; border-top: 1px solid #eeecf8; display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 800; color: #98a2b3; letter-spacing: .08em; }
+  .ver { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 6px; background: #f7f6fd; border: 1px solid #e9e6fa; font-family: Consolas, monospace; font-size: 9.5px; color: #5b6478; font-weight: 700; }
+  .ver em { font-style: normal; color: #12b76a; }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="grid"></div>
+    <img class="watermark" src="../dshq/dshq-qmark.svg" alt="" />
+
+    <div class="brand">
+      <img src="../dshq/dshq-qmark.png" alt="dshq logo" />
+      <div class="wordmark">dsh<span class="q">q</span></div>
+      <div class="brand-sub">DSH 插件质量门禁<br />Plugin quality, certified.</div>
+    </div>
+
+    <div class="kicker">DEEPSEEK HARNESS PLUGIN QUALITY GATES</div>
+    <h1>能启动 ≠ 能卸载<br /><span class="accent">能加载 ≠ 能上生产</span></h1>
+    <p class="lede">effect 泄漏、生命周期、HMR、<b>版本矩阵</b>、CI 门禁——给 DSH 插件做出厂质检。</p>
+    <div class="cmd"><span class="p">$</span> dshq doctor <span class="flag">--plugin</span> ./my-plugin</div>
+    <div class="meta">DOCTOR · TEST · INSPECT · PROFILE · CERTIFY <span class="pill">MIT</span></div>
+
+    <div class="card">
+      <div class="card-head"><div class="dots"><i></i><i></i><i></i></div>dshq inspect · report v1<span class="tag">REAL DSH</span></div>
+      <div class="plugin">
+        <div class="avatar">DS</div>
+        <div><b>dsh-weather-clean</b><small>v1.2.0 · DSH 0.3.1</small></div>
+        <div class="clean"><i></i>clean</div>
+      </div>
+      <div class="score-row">
+        <div class="ring"><div class="ring-in"><div><strong>94</strong><small>CLEAN</small></div></div></div>
+        <div class="bars">
+          <div class="bar"><span>正确性</span><div class="track"><div class="fill" style="width:96%;background:#635bff"></div></div><b>96</b></div>
+          <div class="bar"><span>兼容性</span><div class="track"><div class="fill" style="width:100%;background:#5b8bf0"></div></div><b>100</b></div>
+          <div class="bar"><span>性能</span><div class="track"><div class="fill" style="width:88%;background:#3ecfbe"></div></div><b>88</b></div>
+          <div class="bar"><span>安全</span><div class="track"><div class="fill" style="width:92%;background:#f27d6b"></div></div><b>92</b></div>
+        </div>
+      </div>
+      <div class="matrix">DSH MATRIX <span class="ver">0.2.3 <em>✓</em></span><span class="ver">0.3.0 <em>✓</em></span><span class="ver">0.3.1 <em>✓</em></span></div>
+    </div>
+  </div>
+</body>
+</html>

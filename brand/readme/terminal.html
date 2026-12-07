@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>dshq terminal</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1400px;
+    height: 860px;
+    overflow: hidden;
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    background: #17181c;
+    color: #e7e9f2;
+  }
+  .canvas {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    padding: 44px 0 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background:
+      radial-gradient(700px 420px at 50% -10%, rgba(99, 91, 255, .22), transparent 62%),
+      radial-gradient(600px 380px at 100% 110%, rgba(62, 207, 190, .12), transparent 60%),
+      linear-gradient(180deg, #1b1c24 0%, #141519 100%);
+  }
+  .grid {
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(255, 255, 255, .06) 1px, transparent 1px);
+    background-size: 26px 26px;
+    mask-image: radial-gradient(900px 700px at 50% 40%, #000 20%, transparent 78%);
+  }
+  .topline {
+    position: relative;
+    width: 1220px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 9px;
+    font-size: 11px; font-weight: 800; letter-spacing: .2em; color: #a99fff;
+  }
+  .kicker::before { content: ""; width: 24px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #8b7bff, #3ecfbe); }
+  .topline .meta { margin-left: auto; display: flex; gap: 8px; }
+  .meta span {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, .12);
+    background: rgba(255, 255, 255, .05);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    color: #aab0c0;
+  }
+  .term {
+    position: relative;
+    width: 1220px;
+    border-radius: 20px;
+    background: #0f1117;
+    border: 1px solid #2a2d3a;
+    box-shadow: 0 50px 120px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .02) inset;
+    overflow: hidden;
+  }
+  .term-head {
+    height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 20px;
+    border-bottom: 1px solid #232633;
+    background: linear-gradient(180deg, #1a1d26, #151821);
+  }
+  .dots { display: flex; gap: 7px; }
+  .dots i { width: 11px; height: 11px; border-radius: 50%; background: #3a3e4e; }
+  .dots i:nth-child(1) { background: #ff6b6b; }
+  .dots i:nth-child(2) { background: #ffc84a; }
+  .dots i:nth-child(3) { background: #3ecfbe; }
+  .term-title { margin-left: 10px; font-family: Consolas, monospace; font-size: 12.5px; color: #8b91a4; }
+  .term-title b { color: #c7ccda; font-weight: 700; }
+  .term-head .right { margin-left: auto; font-family: Consolas, monospace; font-size: 11px; color: #5b6274; }
+  .term-body { padding: 24px 30px 20px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 15.5px; line-height: 1.85; }
+  .cmd { display: flex; gap: 10px; color: #e7e9f2; }
+  .cmd .p { color: #3ecfbe; font-weight: 700; }
+  .cmd .dir { color: #8b7bff; }
+  .cmd .flag { color: #a99fff; }
+  .cmd .arg { color: #e7e9f2; }
+  .out { color: #c7ccda; }
+  .out.dim { color: #8b91a4; }
+  .name { color: #a99fff; font-weight: 700; }
+  .muted { color: #6d7488; }
+  .ok { color: #3ddc97; font-weight: 700; }
+  .bad { color: #ff6b6b; font-weight: 700; }
+  .warnc { color: #ffc84a; font-weight: 700; }
+  .infoc { color: #6ba6ff; font-weight: 700; }
+  .arrow { color: #565d70; }
+  .rule { height: 1px; background: #232633; margin: 14px 0 16px; }
+  .finding { display: flex; gap: 12px; padding: 2px 0 2px 12px; border-left: 2px solid transparent; }
+  .finding.error { border-left-color: #ff6b6b; background: linear-gradient(90deg, rgba(255, 107, 107, .06), transparent 60%); }
+  .finding.warn { border-left-color: #ffc84a; background: linear-gradient(90deg, rgba(255, 200, 74, .05), transparent 60%); }
+  .finding.info { border-left-color: #6ba6ff; }
+  .finding .tag { flex: none; width: 56px; }
+  .finding .rid { flex: none; width: 290px; color: #8b91a4; }
+  .finding .msg { color: #c7ccda; }
+  .term-foot {
+    height: 42px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 22px;
+    border-top: 1px solid #232633;
+    background: #12141b;
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    color: #6d7488;
+  }
+  .term-foot .right { margin-left: auto; }
+  .term-foot .bad { font-size: 11px; }
+  .glow {
+    position: absolute;
+    left: 50%;
+    bottom: -80px;
+    width: 900px;
+    height: 160px;
+    transform: translateX(-50%);
+    background: radial-gradient(closest-side, rgba(99, 91, 255, .22), transparent);
+    filter: blur(30px);
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="grid"></div>
+
+    <div class="topline">
+      <div class="kicker">REAL OUTPUT · 一次真实体检</div>
+      <div class="meta">
+        <span>Windows 11</span>
+        <span>Node 22.23.2</span>
+        <span>best-effort isolation</span>
+      </div>
+    </div>
+
+    <div class="term">
+      <div class="term-head">
+        <div class="dots"><i></i><i></i><i></i></div>
+        <div class="term-title"><b>dshq doctor</b> — PowerShell</div>
+        <div class="right">report schema v1</div>
+      </div>
+
+      <div class="term-body">
+        <div class="cmd"><span class="p">$</span><span><span class="dir">node</span> packages/cli/dist/index.js doctor <span class="flag">--plugin</span> <span class="arg">examples/clean-plugin</span> <span class="flag">--allow-untested</span></span></div>
+        <div class="out"><span class="name">dshq</span>  dsh-weather-clean@1.2.0</div>
+        <div class="out">score <span class="ok">100</span> / <span class="ok">clean</span>   DSH unknown   win32-x64</div>
+        <div class="out">nodes 6  effects 5  leaked <span class="ok">0</span>  load 160ms</div>
+        <div class="out"><span class="ok">0 errors</span>  <span class="warnc">0 warnings</span>  <span class="infoc">4 info</span></div>
+        <div class="finding info"><span class="tag infoc">info</span><span class="rid">coeffects/activate-on-provide</span><span class="msg">没有观察到 coeffects 激活</span></div>
+        <div class="finding info"><span class="tag infoc">info</span><span class="rid">hmr/preserve-state</span><span class="msg">热重载冒烟通过（未验证业务状态）</span></div>
+
+        <div class="rule"></div>
+
+        <div class="cmd"><span class="p">$</span><span><span class="dir">node</span> packages/cli/dist/index.js doctor <span class="flag">--plugin</span> <span class="arg">examples/leaky-plugin</span> <span class="flag">--allow-untested</span></span></div>
+        <div class="out"><span class="name">dshq</span>  dsh-weather-leaky@0.9.0</div>
+        <div class="out">score <span class="bad">69</span> / <span class="bad">broken</span>   DSH unknown   win32-x64</div>
+        <div class="out">nodes 5  effects 2  leaked <span class="warnc">0</span>  load 162ms</div>
+        <div class="out"><span class="bad">1 errors</span>  <span class="warnc">3 warnings</span>  <span class="infoc">4 info</span></div>
+        <div class="finding error"><span class="tag bad">error</span><span class="rid">graph/missing-service</span><span class="msg">依赖的服务 “missingService” 没有被任何插件提供</span></div>
+        <div class="finding warn"><span class="tag warnc">warn</span><span class="rid">effects/no-leak-on-unload</span><span class="msg">可能的泄漏点：timer:src/index.ts:24</span></div>
+        <div class="finding warn"><span class="tag warnc">warn</span><span class="rid">effects/no-leak-on-unload</span><span class="msg">可能的泄漏点：global:src/index.ts:26</span></div>
+        <div class="finding warn"><span class="tag warnc">warn</span><span class="rid">effects/no-leak-on-unload</span><span class="msg">可能的泄漏点：listener:src/index.ts:27</span></div>
+      </div>
+
+      <div class="term-foot">
+        <span>2 plugins checked</span>
+        <span>0 network calls</span>
+        <span>--fail-on error → <span class="bad">exit 1</span></span>
+        <span class="right">dshq · DSH plugin quality · report v1</span>
+      </div>
+    </div>
+
+    <div class="glow"></div>
+  </div>
+</body>
+</html>

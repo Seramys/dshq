@@ -1,0 +1,10 @@
+{
+  "name": "dsh-weather-leaky",
+  "version": "0.9.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "description": "A deliberately leaky DSH plugin used by dshq tests.",
+  "dsh": {
+    "description": "Leaky weather plugin: timer, global state, missing service."
+  }
+}

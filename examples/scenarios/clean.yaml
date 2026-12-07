@@ -1,0 +1,30 @@
+id: weather-001
+name: 查询天气
+profile: web
+input: 北京今天天气怎么样？
+steps:
+  - type: llm
+    name: plan
+    durationMs: 160
+    tokens: 700
+    cost: 0.0007
+  - type: tool
+    name: get_weather
+    args:
+      city: 北京
+    result:
+      tempC: 22
+      condition: sunny
+    durationMs: 180
+  - type: llm
+    name: answer
+    durationMs: 240
+    tokens: 420
+    cost: 0.0004
+    result: 北京今天 22°C，晴。
+assertions:
+  - kind: toolCalled
+    value: get_weather
+  - kind: outputContains
+    value: "22"
+  - kind: noError

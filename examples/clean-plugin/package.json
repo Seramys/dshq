@@ -1,0 +1,14 @@
+{
+  "name": "dsh-weather-clean",
+  "version": "1.2.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "description": "A clean DSH weather plugin used as a dshq example.",
+  "dsh": {
+    "description": "Weather tools, service and event for the demo profile.",
+    "profile": "web"
+  },
+  "engines": {
+    "dsh": ">=0.2.0"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "dshq-real-leaky",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "description": "A real DSH plugin with a timer and global state leak, used by dshq integration tests.",
+  "dsh": {
+    "description": "Real DSH leaky plugin for dshq."
+  }
+}

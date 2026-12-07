@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only validate (npm pack / metadata), do not publish
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write # npm provenance
+  statuses: write # 失败原因写进 commit status
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+      - name: Check tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "::error::tag v$TAG does not match package version $VERSION"
+            echo "Run: node scripts/release.mjs --bump patch  (or minor/major), commit, then tag v$VERSION"
+            exit 1
+          fi
+          echo "tag v$TAG matches package version"
+
+      - name: Preflight (whoami + scope access)
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::NPM_TOKEN secret is missing"
+            exit 1
+          fi
+          echo "registry: $(npm config get registry)"
+          USER=$(npm whoami 2>&1) || true
+          echo "whoami: $USER"
+          if [ -z "$USER" ] || [ "${USER:0:3}" = "npm" ]; then
+            echo "::error::NPM_TOKEN is not valid (whoami failed). Use an npm Automation token."
+            exit 1
+          fi
+          # 用 registry API 确认 token 的 @dshq 权限。
+          # 注意：未认证请求也可能拿到 200，所以必须看返回体里是否包含当前用户。
+          STATUS=$(curl -s -o /tmp/org.json -w '%{http_code}' \
+            -H "Authorization: Bearer $NODE_AUTH_TOKEN" \
+            https://registry.npmjs.org/-/org/dshq/user)
+          echo "scope @dshq membership check: HTTP $STATUS"
+          echo "org payload: $(head -c 200 /tmp/org.json)"
+          if [ "$STATUS" != "200" ] || ! grep -q "$USER" /tmp/org.json; then
+            echo "::error::token ($USER) has no publish access to the @dshq scope."
+            echo "Create the org (https://www.npmjs.com/org/create, name: dshq) and add $USER as a member with publish rights,"
+            echo "or switch the package scope to @$USER."
+            exit 1
+          fi
+          echo "scope: @dshq OK"
+
+      - name: Publish
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::add the NPM_TOKEN repository secret (npm automation token with publish rights for @dshq/*)"
+            exit 1
+          fi
+          echo "node $(node -v) / npm $(npm -v)"
+          echo "registry $(npm config get registry)"
+          # GitHub 的 `shell: bash` 自带 -e；必须显式关掉，否则 publish 一失败
+          # 脚本立刻退出，下面的诊断和 commit status 都不会执行。
+          set +e
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            node scripts/release.mjs 2>&1 | tee publish.log
+          else
+            node scripts/release.mjs --publish 2>&1 | tee publish.log
+          fi
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then
+            SUMMARY=$(grep -E "npm (error|ERR!)|E[A-Z]{3,}|404|403|scope|forbidden|unauthorized|OTP" publish.log | head -8 | tr '\n' ' ' | cut -c1-900)
+            echo "::error::publish failed (exit $CODE): ${SUMMARY:-see publish.log}"
+            {
+              echo "### publish failed"
+              echo '```'
+              tail -40 publish.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            # Job 日志需要登录才能看；commit status 是公开的，把原因写进 description。
+            curl -s -X POST \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+              -d "{\"state\":\"failure\",\"context\":\"npm publish\",\"description\":$(node -e 'console.log(JSON.stringify((process.argv[1]||"failed").slice(0,130)))' "${SUMMARY:-failed}")}" \
+              > /dev/null || true
+            exit 1
+          fi
+
+      - name: Verify the published bundle is activatable
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -uo pipefail
+          VERSION=$(node -p "require('./packages/dsh-plugin/package.json').version")
+          # 只有本次真的发布了这个版本才校验；已存在的旧版本不重复检查，
+          # 否则历史 tag 重推会一直红。
+          if ! grep -q "publishing @dshq/dsh-plugin@${VERSION}" publish.log 2>/dev/null; then
+            echo "skipped: @dshq/dsh-plugin@${VERSION} was already published before this run"
+            exit 0
+          fi
+          for i in $(seq 1 12); do
+            PATCH=$(npm view "@dshq/dsh-plugin@${VERSION}" dsh.bundle.patch               --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+            if [ -n "$PATCH" ]; then
+              echo "dsh.bundle.patch = $PATCH"
+              exit 0
+            fi
+            echo "waiting for dsh.bundle on @dshq/dsh-plugin@${VERSION} ..."
+            sleep 10
+          done
+          echo "::error::@dshq/dsh-plugin@${VERSION} has no dsh.bundle — DSH would install it as a plain dependency"
+          exit 1

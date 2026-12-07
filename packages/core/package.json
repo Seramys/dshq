@@ -1,0 +1,58 @@
+{
+  "name": "@dshq/core",
+  "version": "0.1.1",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean --sourcemap --external typescript"
+  },
+  "dependencies": {
+    "@dshq/probe": "0.1.1",
+    "execa": "^9.5.2",
+    "fast-glob": "^3.3.2",
+    "jiti": "^2.4.2",
+    "semver": "^7.6.3",
+    "typescript": "^5.7.2",
+    "yaml": "^2.6.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/semver": "^7.5.8"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "DSHQ core: analysis, rules, scoring, report schema, real DSH adapter.",
+  "keywords": [
+    "dsh",
+    "cordis",
+    "plugin",
+    "quality",
+    "deepseek-harness"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Seramys/dshq.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/Seramys/dshq#readme",
+  "bugs": {
+    "url": "https://github.com/Seramys/dshq/issues"
+  },
+  "author": "dshq contributors"
+}

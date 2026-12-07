@@ -1,0 +1,245 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --surface: #ffffff;
+  --surface-muted: #f5f6fa;
+  --surface-subtle: #fafafc;
+  --surface-hover: #ecedf3;
+  --surface-tint: #f7f8ff;
+  --surface-badge: #e3e5f8;
+  --surface-translucent: rgba(255, 255, 255, 0.6);
+  --surface-translucent-strong: rgba(255, 255, 255, 0.9);
+  --menu-hover: #e1e3f2;
+  --border: #ecedf2;
+  --border-strong: #e9eaf0;
+  --border-subtle: #f0f1f6;
+  --border-faint: #f5f6fa;
+  --border-input: #d9dbe8;
+  --text-primary: #17181c;
+  --text-secondary: #667085;
+  --text-tertiary: #98a2b3;
+  --text-disabled: #c9ccdd;
+  --button-bg: #17181c;
+  --button-hover: #2a2c33;
+  --scrollbar-thumb: #c7cbe3;
+  --radius: 0.5rem;
+
+  /* 语义色：浅色模式。深色模式在 .dark 里覆盖，组件只引用变量。 */
+  --ok-fg: #027a48;
+  --ok-bg: #d1fadf;
+  --ok-border: #b7ebcf;
+  --ok-bg-soft: #f3fcf7;
+  --warn-fg: #b54708;
+  --warn-bg: #fef0c7;
+  --warn-border: #f5d9a8;
+  --warn-bg-soft: #fff6e8;
+  --bad-fg: #c01048;
+  --bad-bg: #fee4e9;
+  --bad-border: #f5c2cf;
+  --bad-bg-soft: #fff5f7;
+  --brand-fg: #4f46e5;
+  --brand-bg: #eef0ff;
+  --brand-border: #c7cbff;
+  --brand-bg-soft: #f7f8ff;
+  --neutral-fg: #475467;
+  --neutral-bg: #f2f4f7;
+  --info-fg: #0e7090;
+  --info-bg: #e6f6fa;
+  --info-border: #b9e6f2;
+}
+
+.dark {
+  --surface: #202128;
+  --surface-muted: #17181d;
+  --surface-subtle: #1b1c22;
+  --surface-hover: #26272f;
+  --surface-tint: #1e2030;
+  --surface-badge: #2a2c3d;
+  --surface-translucent: rgba(32, 33, 40, 0.6);
+  --surface-translucent-strong: rgba(32, 33, 40, 0.9);
+  --menu-hover: #2b2d38;
+  --border: #2c2d36;
+  --border-strong: #30313b;
+  --border-subtle: #24252c;
+  --border-faint: #1f2026;
+  --border-input: #3a3b46;
+  --text-primary: #e8e9f0;
+  --text-secondary: #a7adbc;
+  --text-tertiary: #7e8494;
+  --text-disabled: #5c6272;
+  --button-bg: #3a3c48;
+  --button-hover: #464857;
+  --scrollbar-thumb: #3f414d;
+
+  /* 深色模式：前景提亮、底色压暗，保持语义一致。 */
+  --ok-fg: #6ce9a6;
+  --ok-bg: #10392a;
+  --ok-border: #1e6b4a;
+  --ok-bg-soft: #10261d;
+  --warn-fg: #fec84b;
+  --warn-bg: #3d2a0c;
+  --warn-border: #7a5414;
+  --warn-bg-soft: #2a1e0a;
+  --bad-fg: #fda4b8;
+  --bad-bg: #3f1222;
+  --bad-border: #7d2440;
+  --bad-bg-soft: #2a0f18;
+  --brand-fg: #a5a3ff;
+  --brand-bg: #23244a;
+  --brand-border: #3d3f78;
+  --brand-bg-soft: #1c1d33;
+  --neutral-fg: #c3c8d4;
+  --neutral-bg: #2b2d36;
+  --info-fg: #67d3ec;
+  --info-bg: #0d2b33;
+  --info-border: #1d5666;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  color-scheme: light;
+}
+
+/*
+ * 等比缩放：窗口比设计稿（1440）窄时整体缩小，使布局与宽屏完全一致。
+ * 尺寸用 100vw / scale 反算，缩放后正好铺满视口；App 外壳的 h-screen
+ * 由下面的 100% 覆盖，避免缩小后底部留白。
+ */
+@supports (zoom: 1) {
+  #root {
+    width: calc(100vw / var(--ui-scale, 1));
+    height: calc(100vh / var(--ui-scale, 1));
+    zoom: var(--ui-scale, 1);
+  }
+
+  /* 只作用于 App 外壳；Toast 容器也是 #root 的直接子元素且是 fixed，不能拉伸。 */
+  #root > div:not(.fixed) {
+    height: 100%;
+  }
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--surface-muted);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  font-family: Inter, 'Segoe UI', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei',
+    sans-serif;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+* {
+  box-sizing: border-box;
+}
+
+*::-webkit-scrollbar {
+  width: 0;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 4px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.app-texture {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(20, 27, 52, 0.04) 0,
+    rgba(20, 27, 52, 0.04) 1px,
+    transparent 1px,
+    transparent 6px
+  );
+}
+
+.dark .app-texture {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.025) 0,
+    rgba(255, 255, 255, 0.025) 1px,
+    transparent 1px,
+    transparent 6px
+  );
+}
+
+.bg-grid {
+  background-image:
+    linear-gradient(to right, rgba(23, 24, 28, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(23, 24, 28, 0.04) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.dark .bg-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+}
+
+.card-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.card-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.5) 45%,
+    rgba(255, 255, 255, 0.65) 50%,
+    rgba(255, 255, 255, 0.5) 55%,
+    transparent 100%
+  );
+  transform: translateX(-120%);
+  transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: none;
+  opacity: 0;
+}
+.card-sheen:hover::after {
+  transform: translateX(120%);
+  opacity: 0.55;
+}
+
+.mask-fade {
+  mask-image: linear-gradient(to bottom, black 70%, transparent 100%);
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+.react-flow__attribution {
+  display: none;
+}
+
+.react-flow__node {
+  font-family: inherit;
+}
+
+::selection {
+  background: rgba(99, 91, 255, 0.18);
+}

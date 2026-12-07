@@ -1,0 +1,17 @@
+id: weather-002
+name: 泄漏插件场景
+profile: web
+input: 上海天气怎么样？
+steps:
+  - type: tool
+    name: leaky_weather
+    durationMs: 200
+    result:
+      tempC: 21
+      condition: cloudy
+assertions:
+  - kind: toolCalled
+    value: leaky_weather
+  - kind: toolNotCalled
+    value: get_weather
+  - kind: noError

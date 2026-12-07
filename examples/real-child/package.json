@@ -1,0 +1,9 @@
+{
+  "name": "dshq-real-child",
+  "version": "1.0.0",
+  "main": "index.js",
+  "type": "module",
+  "dsh": {
+    "description": "Parent plugin with a child plugin that subscribes to a dynamically named event."
+  }
+}

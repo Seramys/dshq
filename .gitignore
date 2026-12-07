@@ -1,0 +1,22 @@
+node_modules/
+dist/
+.DSHQ_HOME/
+.dshq/
+data/
+*.log
+*.tmp
+coverage/
+.vite/
+.DS_Store
+
+# generated reports / local dumps
+dshq-report.json
+reports/
+dsh_tree.json
+di_tree.json
+scripts/visual-baselines/*.current
+scripts/visual-diffs/
+
+.claude/
+
+matrix-real.txt

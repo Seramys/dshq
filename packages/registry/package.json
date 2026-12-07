@@ -1,0 +1,44 @@
+{
+  "name": "@dshq/registry",
+  "version": "0.1.1",
+  "type": "module",
+  "main": "./dist/server.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup src/server.ts --format esm --clean --sourcemap",
+    "dev": "tsx src/server.ts"
+  },
+  "dependencies": {
+    "@dshq/core": "0.1.1"
+  },
+  "optionalDependencies": {
+    "pg": "^8.13.1"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "DSHQ zero-dependency quality registry with OIDC/RBAC, policy and audit.",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Seramys/dshq.git",
+    "directory": "packages/registry"
+  },
+  "homepage": "https://github.com/Seramys/dshq#readme",
+  "bugs": {
+    "url": "https://github.com/Seramys/dshq/issues"
+  },
+  "author": "dshq contributors",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "plugin"
+  ]
+}

@@ -1,0 +1,202 @@
+name: dshq
+description: DSH plugin quality gate — graph, effect leaks, lifecycle, compatibility and badge.
+author: Seramys
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  plugin:
+    description: Plugin directory to diagnose (relative to the workspace).
+    required: false
+    default: .
+  profile:
+    description: DSH profile name used for the test run.
+    required: false
+    default: web
+  real:
+    description: Run a real DSH process (requires Node 24 and network for the first install).
+    required: false
+    default: "false"
+  dsh-version:
+    description: Label the DSH version in the report.
+    required: false
+    default: ""
+  matrix:
+    description: Comma separated DSH versions for the compatibility matrix.
+    required: false
+    default: ""
+  scenarios:
+    description: Scenario YAML glob.
+    required: false
+    default: ""
+  allow-untested:
+    description: Allow a clean badge without a version matrix (CI-friendly default).
+    required: false
+    default: "true"
+  report:
+    description: Report JSON output path.
+    required: false
+    default: dshq-report.json
+  fail-on:
+    description: error | warning | never
+    required: false
+    default: error
+
+outputs:
+  score:
+    description: Report score (0-100).
+    value: ${{ steps.summary.outputs.score }}
+  badge:
+    description: clean | warning | broken
+    value: ${{ steps.summary.outputs.badge }}
+  errors:
+    description: Number of error findings.
+    value: ${{ steps.summary.outputs.errors }}
+  warnings:
+    description: Number of warning findings.
+    value: ${{ steps.summary.outputs.warnings }}
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare dshq
+      id: cli
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        ACTION_PATH="${ACTION_PATH//\\//}"
+        # 已发布到 npm 时直接用全局 CLI；未发布时从 action 仓库源码构建，
+        # 这样在 npm 发布之前 action 也能用。
+        if npm view @dshq/cli version >/dev/null 2>&1; then
+          npm install -g @dshq/cli@latest
+          echo "cmd=dshq" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::@dshq/cli is not published yet; building from the action repository"
+          npm --prefix "$ACTION_PATH" ci
+          npm --prefix "$ACTION_PATH" run build:core
+          npm --prefix "$ACTION_PATH" run build:cli
+          echo "cmd=node $ACTION_PATH/packages/cli/dist/index.js" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Run dshq doctor
+      id: doctor
+      shell: bash
+      env:
+        DSHQ_CLI: ${{ steps.cli.outputs.cmd }}
+        INPUT_PLUGIN: ${{ inputs.plugin }}
+        INPUT_PROFILE: ${{ inputs.profile }}
+        INPUT_REAL: ${{ inputs.real }}
+        INPUT_DSH_VERSION: ${{ inputs.dsh-version }}
+        INPUT_MATRIX: ${{ inputs.matrix }}
+        INPUT_SCENARIOS: ${{ inputs.scenarios }}
+        INPUT_ALLOW_UNTESTED: ${{ inputs.allow-untested }}
+        INPUT_REPORT: ${{ inputs.report }}
+      run: |
+        set -euo pipefail
+        ARGS=(doctor --plugin "$INPUT_PLUGIN" --profile "$INPUT_PROFILE" --json --out "$INPUT_REPORT")
+        if [ "$INPUT_REAL" = "true" ]; then ARGS+=(--real); fi
+        if [ -n "$INPUT_DSH_VERSION" ]; then ARGS+=(--dsh-version "$INPUT_DSH_VERSION"); fi
+        if [ -n "$INPUT_MATRIX" ]; then ARGS+=(--matrix "$INPUT_MATRIX"); fi
+        if [ -n "$INPUT_SCENARIOS" ]; then ARGS+=(--scenario "$INPUT_SCENARIOS"); fi
+        if [ "$INPUT_ALLOW_UNTESTED" = "true" ]; then ARGS+=(--allow-untested); fi
+        set +e
+        $DSHQ_CLI "${ARGS[@]}"
+        CODE=$?
+        set -e
+        echo "exit-code=$CODE" >> "$GITHUB_OUTPUT"
+
+    - name: Summarize report
+      id: summary
+      if: always()
+      shell: bash
+      env:
+        INPUT_REPORT: ${{ inputs.report }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        DOCTOR_CODE: ${{ steps.doctor.outputs.exit-code }}
+      run: |
+        set -euo pipefail
+        if [ ! -f "$INPUT_REPORT" ]; then
+          echo "::error::dshq did not produce $INPUT_REPORT"
+          exit 1
+        fi
+        node - "$INPUT_REPORT" "$INPUT_FAIL_ON" "$DOCTOR_CODE" <<'NODE'
+        const fs = require('fs')
+        const [file, failOn, doctorCode] = process.argv.slice(2)
+        const report = JSON.parse(fs.readFileSync(file, 'utf8'))
+        const errors = report.findings.filter((f) => f.severity === 'error')
+        const warnings = report.findings.filter((f) => f.severity === 'warn')
+        const out = process.env.GITHUB_OUTPUT
+        fs.appendFileSync(out, `score=${report.score}\n`)
+        fs.appendFileSync(out, `badge=${report.badge}\n`)
+        fs.appendFileSync(out, `errors=${errors.length}\n`)
+        fs.appendFileSync(out, `warnings=${warnings.length}\n`)
+        const summary = [
+          `## dshq · ${report.plugin.name}@${report.plugin.version}`,
+          '',
+          `**Score:** ${report.score} · **${report.badge}** · \`${report.isolation}\``,
+          '',
+          `| dimension | score |`,
+          `| --- | --- |`,
+          `| correctness | ${report.dimensions?.correctness ?? '—'} |`,
+          `| compatibility | ${report.dimensions?.compatibility ?? '—'} |`,
+          `| performance | ${report.dimensions?.performance ?? '—'} |`,
+          `| security | ${report.dimensions?.security ?? '—'} |`,
+          '',
+          `**${errors.length} errors · ${warnings.length} warnings**`,
+        ]
+        for (const finding of [...errors, ...warnings].slice(0, 10)) {
+          summary.push(`- \`${finding.ruleId}\` ${finding.message}`)
+        }
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n')
+        if (failOn === 'never') process.exit(0)
+        if (doctorCode === '2') process.exit(1)
+        if (doctorCode !== '0') process.exit(1)
+        if (failOn === 'warning' && warnings.length) process.exit(1)
+        NODE
+
+    - name: Upload report
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: dshq-report
+        path: ${{ inputs.report }}
+        if-no-files-found: warn
+
+    - name: Comment on pull request
+      if: always() && github.event_name == 'pull_request'
+      continue-on-error: true   # fork PR 的 token 是只读的，评论失败不应让门禁失败
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          const path = '${{ inputs.report }}';
+          if (!fs.existsSync(path)) return;
+          const report = JSON.parse(fs.readFileSync(path, 'utf8'));
+          const errors = report.findings.filter(f => f.severity === 'error');
+          const warnings = report.findings.filter(f => f.severity === 'warn');
+          const lines = [
+            `## dshq · ${report.plugin.name}@${report.plugin.version}`,
+            '',
+            `**Score:** ${report.score} · **${report.badge}** · \`${report.isolation}\``,
+            '',
+            `| dimension | score |`,
+            `| --- | --- |`,
+            `| correctness | ${report.dimensions?.correctness ?? '—'} |`,
+            `| compatibility | ${report.dimensions?.compatibility ?? '—'} |`,
+            `| performance | ${report.dimensions?.performance ?? '—'} |`,
+            `| security | ${report.dimensions?.security ?? '—'} |`,
+            '',
+            `**${errors.length} errors · ${warnings.length} warnings**`,
+          ];
+          for (const finding of [...errors, ...warnings].slice(0, 10)) {
+            lines.push(`- \`${finding.ruleId}\` ${finding.message}`);
+          }
+          await github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: lines.join('\n'),
+          });

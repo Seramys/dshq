@@ -1,0 +1,46 @@
+{
+  "name": "@dshq/cli",
+  "version": "0.1.1",
+  "type": "module",
+  "bin": {
+    "dshq": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup && node ../../scripts/copy-web-dist.mjs"
+  },
+  "dependencies": {
+    "@dshq/core": "0.1.1",
+    "commander": "^12.1.0",
+    "execa": "^9.5.2",
+    "picocolors": "^1.1.1"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "DSHQ CLI: doctor, test, matrix, inspect, profile, report, badge, registry.",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Seramys/dshq.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/Seramys/dshq#readme",
+  "bugs": {
+    "url": "https://github.com/Seramys/dshq/issues"
+  },
+  "author": "dshq contributors",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "plugin"
+  ]
+}

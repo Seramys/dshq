@@ -1,0 +1,171 @@
+name: DSH matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      plugin_path:
+        description: Plugin directory in the repository
+        required: true
+        default: examples/real-plugin
+      versions:
+        description: Comma separated DSH versions
+        required: true
+        default: "0.2.2-rc.5"
+      real:
+        description: Run a real DSH process (needs Node 24 + network for the first install)
+        type: boolean
+        default: true
+      publish:
+        description: Publish the reports to the registry (needs DSHQ_REGISTRY_URL/TOKEN secrets)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrix-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: prepare versions
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.parse.outputs.versions }}
+    steps:
+      - id: parse
+        shell: bash
+        env:
+          VERSIONS: ${{ inputs.versions }}
+        run: |
+          set -euo pipefail
+          node - "$VERSIONS" >> "$GITHUB_OUTPUT" <<'NODE'
+          const raw = process.argv[2] ?? ''
+          const versions = [...new Set(raw.split(',').map((v) => v.trim()).filter(Boolean))]
+          if (!versions.length) {
+            console.error('no versions supplied')
+            process.exit(1)
+          }
+          for (const version of versions) {
+            if (!/^[0-9A-Za-z.+-]+$/.test(version)) {
+              console.error(`invalid version: ${version}`)
+              process.exit(1)
+            }
+          }
+          console.log(`versions=${JSON.stringify(versions)}`)
+          NODE
+      - name: Matrix table header
+        shell: bash
+        run: |
+          {
+            echo '| plugin | DSH version | score | matrix |'
+            echo '| --- | --- | --- | --- |'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  matrix:
+    name: DSH ${{ matrix.version }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.prepare.outputs.versions) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:core
+      - run: npm run build:cli
+      - name: Cache DSH installs
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dsh-cache
+          key: dsh-${{ matrix.version }}-${{ runner.os }}
+      - name: Run the real matrix entry
+        shell: bash
+        env:
+          PLUGIN_PATH: ${{ inputs.plugin_path }}
+          VERSION: ${{ matrix.version }}
+          REAL: ${{ inputs.real }}
+        run: |
+          set -euo pipefail
+          if [ ! -d "$PLUGIN_PATH" ]; then
+            echo "::error::plugin directory not found: $PLUGIN_PATH"
+            exit 1
+          fi
+          mkdir -p reports
+          ARGS=(doctor --plugin "$PLUGIN_PATH" --json --out "reports/${VERSION}.json" --dsh-cache "$RUNNER_TEMP/dsh-cache")
+          if [ "$REAL" = "true" ]; then
+            ARGS+=(--real --matrix "$VERSION" --allow-untested)
+          else
+            ARGS+=(--matrix "$VERSION" --allow-untested --dsh-version "$VERSION")
+          fi
+          node packages/cli/dist/index.js "${ARGS[@]}"
+      - name: Append matrix summary
+        if: always()
+        shell: bash
+        env:
+          VERSION: ${{ matrix.version }}
+          PLUGIN_PATH: ${{ inputs.plugin_path }}
+        run: |
+          node - <<'NODE'
+          const fs = require('fs')
+          const path = `reports/${process.env.VERSION}.json`
+          const lines = []
+          if (fs.existsSync(path)) {
+            const report = JSON.parse(fs.readFileSync(path, 'utf8'))
+            const entry = (report.matrix ?? []).find((item) => item.dshVersion === process.env.VERSION)
+            lines.push(
+              `| ${report.plugin.name}@${report.plugin.version} | ${process.env.VERSION} | ${report.score} | ${entry ? (entry.loaded ? 'pass' : entry.blocked ? 'blocked' : 'fail') : 'n/a'} |`,
+            )
+          } else {
+            lines.push(`| ${process.env.PLUGIN_PATH} | ${process.env.VERSION} | — | missing report |`)
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n')
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dshq-matrix-${{ matrix.version }}
+          path: reports/*.json
+          if-no-files-found: warn
+
+  publish:
+    name: publish reports
+    if: ${{ inputs.publish }}
+    needs: [prepare, matrix]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:core
+      - run: npm run build:cli
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dshq-matrix-*
+          path: reports
+          merge-multiple: true
+      - name: Publish to the registry
+        shell: bash
+        env:
+          DSHQ_REGISTRY_URL: ${{ secrets.DSHQ_REGISTRY_URL }}
+          DSHQ_REGISTRY_TOKEN: ${{ secrets.DSHQ_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DSHQ_REGISTRY_URL:-}" ] || [ -z "${DSHQ_REGISTRY_TOKEN:-}" ]; then
+            echo "::error::set DSHQ_REGISTRY_URL and DSHQ_REGISTRY_TOKEN secrets to publish"
+            exit 1
+          fi
+          for file in reports/*.json; do
+            node packages/cli/dist/index.js registry publish --report "$file" \
+              --url "$DSHQ_REGISTRY_URL" --token "$DSHQ_REGISTRY_TOKEN"
+          done

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>dshq 标识方案审核</title>
+<style>
+  :root{
+    --bg:#f5f6fa; --surface:#fff; --border:#ecedf2;
+    --ink:#17181c; --ink-2:#667085; --ink-3:#98a2b3;
+    --brand:#635BFF; --brand-2:#8B7BFF;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:Inter,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    padding:48px 40px 64px; -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1080px;margin:0 auto}
+  .eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--brand);font-weight:700}
+  h1{font-size:30px;font-weight:800;letter-spacing:-.02em;margin:10px 0 8px}
+  .sub{color:var(--ink-2);font-size:14px;line-height:1.7;max-width:760px}
+  .rule{height:1px;background:var(--border);margin:32px 0}
+
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:22px;display:flex;flex-direction:column}
+  .stage{
+    height:230px;border-radius:14px;background:
+      radial-gradient(120% 90% at 50% 0%,#ffffff 0%,#f4f6ff 100%);
+    display:flex;align-items:center;justify-content:center;border:1px solid #f0f1f6;
+  }
+  .stage img{width:190px;height:190px;display:block}
+  .tag{display:inline-flex;align-items:center;gap:6px;margin-top:16px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+  .tag b{color:var(--brand)}
+  .card h2{font-size:16px;font-weight:750;margin:6px 0 6px;letter-spacing:-.01em}
+  .card p{font-size:12.5px;line-height:1.65;color:var(--ink-2)}
+  .sizes{display:flex;align-items:flex-end;gap:18px;margin-top:18px;padding-top:16px;border-top:1px dashed #eceef4}
+  .sizes .s{display:flex;flex-direction:column;align-items:center;gap:6px}
+  .sizes img{display:block}
+  .sizes span{font-size:9.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+  .chips{display:flex;gap:8px;margin-top:14px}
+  .chip{height:18px;flex:1;border-radius:5px;border:1px solid rgba(35,43,64,.12)}
+
+  .lockup{
+    background:var(--surface);border:1px solid var(--border);border-radius:18px;
+    padding:40px;display:flex;align-items:center;justify-content:center;gap:22px;
+  }
+  .lockup img{width:76px;height:76px}
+  .word{font-size:56px;font-weight:800;letter-spacing:-.045em;line-height:1}
+  .word .q{color:var(--brand)}
+  .lockup .sep{width:1px;height:64px;background:var(--border);margin:0 14px}
+  .lockup .meta{font-size:12px;color:var(--ink-3);letter-spacing:.02em;line-height:1.8}
+  .lockup .meta b{display:block;font-size:14px;color:var(--ink-2);letter-spacing:0}
+
+  .tabmock{display:flex;align-items:center;gap:10px;background:#e9ebf3;border-radius:12px 12px 0 0;padding:9px 14px;width:260px;margin-top:18px}
+  .tabmock .fav{width:18px;height:18px}
+  .tabmock .t{font-size:11px;color:#4b5162;font-weight:600}
+  .tabmock .x{margin-left:auto;color:#98a2b3;font-size:13px}
+
+  footer{margin-top:40px;font-size:12px;color:var(--ink-3);line-height:1.8}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">dshq · brand identity</div>
+  <h1>标识方案审核</h1>
+  <p class="sub">产品定位：<b>DSH 插件的体检中心</b>。风格取自参考图的扁平线稿语言——深藏青圆角描边、柔和紫/薄荷填充、四角星点缀；主色沿用控制台现有的品牌紫 #635BFF → #8B7BFF。三个方向都做了 16–48px 实际像素渲染检查（A 在 16px 会额外提供去细节的简化版）。</p>
+
+  <div class="rule"></div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="stage"><img src="logo-candidates/mark-a-whale.svg" alt="鲸鱼医生"/></div>
+      <div class="tag">方向 A · <b>推荐</b></div>
+      <h2>鲸鱼医生</h2>
+      <p>DSH 鲸鱼血统 + 心跳水花 = 体检中心。紫身白肚，薄荷 ECG 从喷气孔升起、尾部收成上扬的勾；有形象、有温度，适合做吉祥物与社区传播。</p>
+      <div class="sizes">
+        <div class="s"><img src="logo-candidates/mark-a-whale.svg" width="64" height="64"><span>64</span></div>
+        <div class="s"><img src="logo-candidates/mark-a-whale.svg" width="32" height="32"><span>32</span></div>
+        <div class="s"><img src="logo-candidates/mark-a-whale.svg" width="24" height="24"><span>24</span></div>
+        <div class="s"><img src="logo-candidates/mark-a-whale.svg" width="16" height="16"><span>16</span></div>
+      </div>
+      <div class="chips">
+        <div class="chip" style="background:#635BFF"></div>
+        <div class="chip" style="background:#8B7BFF"></div>
+        <div class="chip" style="background:#3ECFBE"></div>
+        <div class="chip" style="background:#232B40"></div>
+        <div class="chip" style="background:#FFFFFF"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stage"><img src="logo-candidates/mark-b-window.svg" alt="体检窗口"/></div>
+      <div class="tag">方向 B</div>
+      <h2>体检窗口</h2>
+      <p>直接承接参考图的浏览器窗口 + 心跳曲线。心跳归位成勾，就是「诊断通过」；最贴近 dshq 的控制台/报告场景。</p>
+      <div class="sizes">
+        <div class="s"><img src="logo-candidates/mark-b-window.svg" width="64" height="64"><span>64</span></div>
+        <div class="s"><img src="logo-candidates/mark-b-window.svg" width="32" height="32"><span>32</span></div>
+        <div class="s"><img src="logo-candidates/mark-b-window.svg" width="24" height="24"><span>24</span></div>
+        <div class="s"><img src="logo-candidates/mark-b-window.svg" width="16" height="16"><span>16</span></div>
+      </div>
+      <div class="chips">
+        <div class="chip" style="background:#635BFF"></div>
+        <div class="chip" style="background:#5B8BF0"></div>
+        <div class="chip" style="background:#D8D5FA"></div>
+        <div class="chip" style="background:#232B40"></div>
+        <div class="chip" style="background:#FFFFFF"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stage"><img src="logo-candidates/mark-c-q.svg" alt="q 字母标"/></div>
+      <div class="tag">方向 C</div>
+      <h2>q 字母标</h2>
+      <p>把产品名的 q 做成主角：圆环 + 下伸尾，尾部一颗薄荷「健康点」。最像工具品牌，小尺寸最稳，适合 CLI / 徽章 / 浏览器图标。</p>
+      <div class="sizes">
+        <div class="s"><img src="logo-candidates/mark-c-q.svg" width="64" height="64"><span>64</span></div>
+        <div class="s"><img src="logo-candidates/mark-c-q.svg" width="32" height="32"><span>32</span></div>
+        <div class="s"><img src="logo-candidates/mark-c-q.svg" width="24" height="24"><span>24</span></div>
+        <div class="s"><img src="logo-candidates/mark-c-q.svg" width="16" height="16"><span>16</span></div>
+      </div>
+      <div class="chips">
+        <div class="chip" style="background:#635BFF"></div>
+        <div class="chip" style="background:#8B7BFF"></div>
+        <div class="chip" style="background:#3ECFBE"></div>
+        <div class="chip" style="background:#232B40"></div>
+        <div class="chip" style="background:#FFFFFF"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="rule"></div>
+
+  <h2 style="font-size:16px;font-weight:750;margin-bottom:16px">横向组合（以方向 A 示意）</h2>
+  <div class="lockup">
+    <img src="logo-candidates/mark-a-whale.svg" alt=""/>
+    <div class="word">dsh<span class="q">q</span></div>
+    <div class="sep"></div>
+    <div class="meta"><b>DSH 插件体检中心</b>doctor · test · inspect · certify</div>
+  </div>
+  <div class="tabmock"><img class="fav" src="logo-candidates/mark-a-whale.svg"/><span class="t">dshq · 体检中心</span><span class="x">✕</span></div>
+
+  <footer>
+    说明：三个方向共用同一套描边/配色规则，后续可混搭（例如用 A 做吉祥物、C 做 CLI / favicon）。选定后我会输出完整资产：SVG 源文件、16–512px PNG、favicon、深浅色版本、单色版与横向/纵向 lockup，并附小尺寸简化稿。
+  </footer>
+</div>
+</body>
+</html>

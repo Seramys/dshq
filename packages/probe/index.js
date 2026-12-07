@@ -1,0 +1,444 @@
+import { appendFileSync } from 'node:fs'
+
+export const name = 'dshq-probe'
+export const inject = ['tools']
+
+const STATE_NAMES = ['pending', 'loading', 'active', 'failed', 'unloading', 'disposed']
+
+/**
+ * A tiny Cordis plugin that records real DSH plugin lifecycle into a JSONL file.
+ *
+ * Environment:
+ *   DSHQ_EVENT_LOG      absolute path of the JSONL output
+ *   DSHQ_TARGET_PLUGIN  optional plugin name filter
+ */
+export function apply(ctx) {
+  const file = process.env.DSHQ_EVENT_LOG
+  if (!file) return
+  // 允许传多个候选名（插件导出名 / 包名 / 包名末段），用 | 分隔。
+  const targets = (process.env.DSHQ_TARGET_PLUGIN ?? '')
+    .split('|')
+    .map((value) => value.trim())
+    .filter(Boolean)
+  const matchesTarget = (name) =>
+    Boolean(
+      name &&
+        (targets.includes(name) ||
+          targets.includes(name.split('/').pop()) ||
+          targets.some((value) => value.split('/').pop() === name)),
+    )
+  let last = null
+
+  const write = (type, data = {}) => {
+    try {
+      appendFileSync(
+        file,
+        `${JSON.stringify({ type, t: Date.now(), pid: process.pid, data })}\n`,
+        'utf8',
+      )
+    } catch {
+      // A probe must never break the host.
+    }
+  }
+
+  const snapshot = (fiber) => {
+    let pluginName = ''
+    try {
+      pluginName = fiber?.name ?? ''
+    } catch {
+      pluginName = ''
+    }
+    let effects = []
+    try {
+      effects = fiber?.getEffects?.()?.map((effect) => effect.label) ?? []
+    } catch {
+      effects = []
+    }
+    return {
+      name: pluginName,
+      state: STATE_NAMES[fiber?.state] ?? String(fiber?.state ?? ''),
+      effects,
+    }
+  }
+
+  let hmrAttempted = false
+  let hmrPending = null
+  let lastFiber = null
+  let scenarioAttempted = false
+  let explicitRan = false
+  const fibers = new Set()
+
+  let scenarioEvents = []
+  try {
+    const parsed = JSON.parse(process.env.DSHQ_SCENARIO_EVENTS ?? '[]')
+    if (Array.isArray(parsed)) {
+      scenarioEvents = parsed.filter((event) => typeof event === 'string')
+    }
+  } catch {
+    scenarioEvents = []
+  }
+
+  let scenarioTools = []
+  try {
+    const parsed = JSON.parse(process.env.DSHQ_SCENARIO_TOOLS ?? '[]')
+    if (Array.isArray(parsed)) {
+      scenarioTools = parsed.filter((call) => call && typeof call.name === 'string')
+    }
+  } catch {
+    scenarioTools = []
+  }
+
+  // 显式场景：每个场景单独执行、单独记录结果。
+  let scenarioSpec = []
+  try {
+    const parsed = JSON.parse(process.env.DSHQ_SCENARIO_SPEC ?? '[]')
+    if (Array.isArray(parsed)) {
+      scenarioSpec = parsed.filter((scenario) => scenario && typeof scenario.id === 'string')
+    }
+  } catch {
+    scenarioSpec = []
+  }
+
+  const toSafe = (value) => {
+    try {
+      const json = JSON.stringify(value)
+      if (json === undefined) return String(value)
+      return json.length > 2000 ? `${json.slice(0, 2000)}…` : JSON.parse(json)
+    } catch {
+      return String(value)
+    }
+  }
+
+  const fileHmrFile = process.env.DSHQ_HMR_FILE
+  const fileHmr = process.env.DSHQ_HMR_MODE === 'file' && Boolean(fileHmrFile)
+
+  const collectEffectLabels = () => {
+    const labels = new Set()
+    const collect = (fiber) => {
+      try {
+        for (const effect of fiber?.getEffects?.() ?? []) {
+          if (effect?.label) labels.add(effect.label)
+        }
+      } catch {
+        // fiber may be unloading
+      }
+    }
+    if (lastFiber) collect(lastFiber)
+    for (const fiber of fibers) {
+      if (!lastFiber || fiber === lastFiber) continue
+      let current = fiber.parent
+      let under = false
+      let guard = 0
+      while (current && guard++ < 30) {
+        if (current.fiber === lastFiber) {
+          under = true
+          break
+        }
+        current = current.fiber?.parent
+      }
+      if (under) collect(fiber)
+    }
+    return labels
+  }
+
+  const runScenarioEvents = async (fiber) => {
+    if (scenarioAttempted) return
+    const allEffects = collectEffectLabels()
+    const dynamicEvents = []
+    for (const label of allEffects) {
+      const match = /^ctx\.(?:on|once)\(["']([^"']+)["']\)/.exec(label)
+      if (match?.[1]) dynamicEvents.push(match[1])
+    }
+    const eventsToEmit = [...new Set([...scenarioEvents, ...dynamicEvents])].filter(
+      (event) => !event.startsWith('internal/') && event !== 'dispose',
+    )
+    if (!eventsToEmit.length && !scenarioTools.length && process.env.DSHQ_SCENARIOS !== '1') {
+      return
+    }
+    scenarioAttempted = true
+    const startedAt = Date.now()
+    const errors = []
+    const toolResults = []
+    const emitted = new Set()
+    const emitEvent = async (event) => {
+      if (emitted.has(event)) return
+      emitted.add(event)
+      try {
+        const result = ctx.emit?.(event, {})
+        if (result && typeof result.then === 'function') await result
+      } catch (error) {
+        errors.push(`${event}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    for (const event of eventsToEmit) await emitEvent(event)
+    // 事件回调里可能才挂载子插件；再扫一次子 fiber 的事件并发射（最多两轮）。
+    for (let round = 0; round < 2; round += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      const extra = []
+      for (const label of collectEffectLabels()) {
+        const match = /^ctx\.(?:on|once)\(["']([^"']+)["']\)/.exec(label)
+        if (!match?.[1] || emitted.has(match[1])) continue
+        if (match[1].startsWith('internal/') || match[1] === 'dispose') continue
+        extra.push(match[1])
+      }
+      if (!extra.length) break
+      for (const event of extra) await emitEvent(event)
+    }
+    const finalEffects = collectEffectLabels()
+
+    const tools = ctx.tools ?? ctx.get?.('tools')
+    for (const call of scenarioTools) {
+      try {
+        const definition = tools?.get?.(call.name)
+        if (!definition || typeof definition.execute !== 'function') {
+          toolResults.push({ name: call.name, status: 'missing' })
+          continue
+        }
+        const result = await Promise.race([
+          Promise.resolve(definition.execute(call.args ?? {}, ctx)),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('tool timeout')), 5000),
+          ),
+        ])
+        toolResults.push({ name: call.name, status: 'ok', result: toSafe(result) })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        toolResults.push({ name: call.name, status: 'error', error: message })
+        errors.push(`tool ${call.name}: ${message}`)
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    write('scenario/result', {
+      events: [...emitted],
+      tools: toolResults,
+      errors,
+      effects: [...finalEffects],
+      durationMs: Date.now() - startedAt,
+    })
+  }
+
+  /** 逐个执行显式场景：每个场景发自己的事件/工具，并记录 pass/fail。 */
+  const runExplicitScenarios = async () => {
+    if (process.env.DSHQ_SCENARIOS !== '1' || !scenarioSpec.length) return
+    if (explicitRan) return
+    explicitRan = true
+    const tools = ctx.tools ?? ctx.get?.('tools')
+    for (const scenario of scenarioSpec) {
+      const startedAt = Date.now()
+      const steps = []
+      const errors = []
+      for (const call of scenario.steps ?? []) {
+        const stepStarted = Date.now()
+        try {
+          if (call.type === 'event') {
+            const result = ctx.emit?.(call.name, call.args ?? {})
+            if (result && typeof result.then === 'function') await result
+            steps.push({ name: call.name, status: 'ok' })
+            steps[steps.length - 1].durationMs = Date.now() - stepStarted
+            continue
+          }
+          const definition = tools?.get?.(call.name)
+          if (!definition || typeof definition.execute !== 'function') {
+            steps.push({ name: call.name, status: 'missing' })
+            steps[steps.length - 1].durationMs = Date.now() - stepStarted
+            continue
+          }
+          const result = await Promise.race([
+            Promise.resolve(definition.execute(call.args ?? {}, ctx)),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('tool timeout')), 5000)),
+          ])
+          steps.push({ name: call.name, status: 'ok', result: toSafe(result) })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          steps.push({ name: call.name, status: 'error', error: message })
+          errors.push(`${call.name}: ${message}`)
+        }
+        steps[steps.length - 1].durationMs = Date.now() - stepStarted
+      }
+      write('scenario/explicit', {
+        id: scenario.id,
+        name: scenario.name,
+        steps,
+        errors,
+        durationMs: Date.now() - startedAt,
+      })
+    }
+  }
+
+  // 临时 profile 没有桌面壳提供的 webServer；补一个最小桩，让依赖它的插件
+  // 能走完 active（否则会一直 pending 到 60s 超时）。桩只记录路由，不监听端口，
+  // 报告里会注明“注入了 webServer 桩”，避免把测试环境差异当成插件缺陷。
+  const stubbedServices = []
+  try {
+    if (
+      process.env.DSHQ_STUB_SERVICES === '1' &&
+      !ctx.get?.('webServer') &&
+      typeof ctx.provide === 'function'
+    ) {
+      const routes = []
+      ctx.provide('webServer', {
+        protocol: 'http:',
+        register(options) {
+          routes.push(options)
+          return {
+            dispose() {
+              const index = routes.indexOf(options)
+              if (index >= 0) routes.splice(index, 1)
+            },
+          }
+        },
+      })
+      stubbedServices.push('webServer')
+    }
+  } catch {
+    // 宿主已经有 webServer，或当前 Cordis 不支持 provide：保持原样
+  }
+  if (stubbedServices.length) write('probe/stub', { services: stubbedServices })
+
+  // 业务状态快照契约：插件可以 `ctx.provide('dshq:state', { snapshot() { ... } })`。
+  // 没有实现契约时返回 supported:false，报告里如实写“未验证业务状态”，不假装通过。
+  const readPluginState = () => {
+    let provider
+    try {
+      provider = ctx.get?.('dshq:state') ?? ctx['dshq:state']
+    } catch {
+      // 未提供这个服务时 ctx.get 会抛错；这是“没有契约”，不是“状态为空”。
+      return { supported: false }
+    }
+    if (!provider) return { supported: false }
+    try {
+      const value =
+        typeof provider.snapshot === 'function' ? provider.snapshot() : provider
+      return { supported: true, value: toSafe(value) }
+    } catch (error) {
+      return {
+        supported: true,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  let hmrBeforeState
+  const stateComparison = () => {
+    if (!hmrBeforeState?.supported) return {}
+    const after = readPluginState()
+    if (!after.supported) return { statePreserved: false, stateError: '重载后快照提供者消失' }
+    const before = JSON.stringify(hmrBeforeState.value ?? null)
+    const current = JSON.stringify(after.value ?? null)
+    return {
+      statePreserved: before === current,
+      stateBefore: hmrBeforeState.value,
+      stateAfter: after.value,
+      ...(after.error ? { stateError: after.error } : {}),
+    }
+  }
+
+  const finishFileHmr = (ok, extra = {}) => {
+    if (!hmrPending) return
+    clearTimeout(hmrPending.timer)
+    hmrPending = null
+    write('hmr/result', { ok, mode: 'file', ...extra, ...stateComparison() })
+    void runScenarioEvents(lastFiber)
+  }
+
+  const maybeHmr = (fiber, value) => {
+    if (process.env.DSHQ_HMR !== '1' || hmrAttempted) return
+    if (!matchesTarget(value.name)) return
+    if (value.state !== 'active') return
+    hmrAttempted = true
+    setTimeout(async () => {
+      write('hmr/start', {
+        name: value.name,
+        mode: fileHmr ? 'file' : 'restart',
+        file: fileHmr ? fileHmrFile : undefined,
+      })
+      if (fileHmr) {
+        hmrBeforeState = readPluginState()
+        try {
+          appendFileSync(fileHmrFile, `\n// dshq-hmr ${Date.now()}\n`, 'utf8')
+        } catch (error) {
+          write('hmr/result', {
+            ok: false,
+            mode: 'file',
+            error: error instanceof Error ? error.message : String(error),
+          })
+          return
+        }
+        hmrPending = {
+          startedAt: Date.now(),
+          name: value.name,
+          timer: setTimeout(() => finishFileHmr(false, { state: 'timeout' }), 25_000),
+        }
+        hmrPending.timer.unref?.()
+        return
+      }
+      hmrBeforeState = readPluginState()
+      try {
+        if (typeof fiber.restart !== 'function') {
+          throw new Error('fiber.restart is unavailable')
+        }
+        await fiber.restart()
+        const after = snapshot(fiber)
+        write('hmr/result', {
+          ok: after.state === 'active',
+          state: after.state,
+          mode: 'restart',
+          ...stateComparison(),
+        })
+      } catch (error) {
+        write('hmr/result', {
+          ok: false,
+          mode: 'restart',
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+      void runScenarioEvents(lastFiber)
+      void runExplicitScenarios()
+    }, 500)
+  }
+
+  const remember = (fiber) => {
+    const value = snapshot(fiber)
+    fibers.add(fiber)
+    if (matchesTarget(value.name)) {
+      last = value
+      lastFiber = fiber
+      write('plugin/snapshot', value)
+      maybeHmr(fiber, value)
+      if (
+        hmrPending &&
+        value.state === 'active' &&
+        Date.now() >= hmrPending.startedAt + 200
+      ) {
+        finishFileHmr(true, { state: 'active' })
+      }
+      // 没有启用 HMR 时，active 后直接跑真实事件冒烟。
+      if (process.env.DSHQ_HMR !== '1' && value.state === 'active' && !scenarioAttempted) {
+        setTimeout(() => void runScenarioEvents(fiber), 600)
+      }
+      if (value.state === 'active' && !explicitRan) {
+        setTimeout(() => void runExplicitScenarios(), 900)
+      }
+    }
+  }
+
+  write('probe/load', {
+    target: targets.join('|'),
+    hmr: process.env.DSHQ_HMR,
+    hmrMode: process.env.DSHQ_HMR_MODE,
+    hmrFile: Boolean(process.env.DSHQ_HMR_FILE),
+  })
+  ctx.on('internal/plugin', remember)
+  ctx.on('internal/status', remember)
+  // DSH 的 HMR 在模块替换完成后会广播 hmr/reload；这是文件级 HMR 的直接证据。
+  try {
+    ctx.on('hmr/reload', () => {
+      if (hmrPending) finishFileHmr(true, { event: 'hmr/reload' })
+    })
+  } catch {
+    // 没启用 dsh-hmr 时没有这个事件
+  }
+  ctx.on('dispose', () => write('probe/dispose', { last }))
+  process.on('exit', () => write('process/exit', { last }))
+}

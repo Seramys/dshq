@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>dshq hero</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1600px;
+    height: 560px;
+    overflow: hidden;
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    color: #17181c;
+    background: #f6f5ff;
+  }
+  .canvas {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background:
+      radial-gradient(900px 520px at 82% 18%, rgba(139, 123, 255, .20), transparent 62%),
+      radial-gradient(700px 460px at 96% 92%, rgba(62, 207, 190, .16), transparent 60%),
+      linear-gradient(122deg, #fbfaff 0%, #f3f0ff 52%, #eefaf8 100%);
+  }
+  .grid {
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(99, 91, 255, .13) 1.1px, transparent 1.1px);
+    background-size: 24px 24px;
+    mask-image: linear-gradient(90deg, rgba(0,0,0,.55), transparent 72%);
+  }
+  .orbit {
+    position: absolute;
+    width: 560px;
+    height: 560px;
+    right: -190px;
+    top: -230px;
+    border: 1px solid rgba(99, 91, 255, .14);
+    border-radius: 50%;
+  }
+  .orbit.two { width: 760px; height: 760px; right: -290px; top: -330px; border-color: rgba(62, 207, 190, .16); }
+  .watermark {
+    position: absolute;
+    right: 310px;
+    top: 190px;
+    width: 430px;
+    opacity: .055;
+    transform: rotate(14deg);
+  }
+  .left {
+    position: absolute;
+    left: 84px;
+    top: 62px;
+    width: 830px;
+  }
+  .brand { display: flex; align-items: center; gap: 18px; }
+  .brand img {
+    width: 64px; height: 64px; display: block;
+    border-radius: 16px;
+    background: #fff;
+    box-shadow: 0 8px 22px rgba(35, 43, 64, .10);
+  }
+  .wordmark { font-size: 46px; font-weight: 800; letter-spacing: -.045em; line-height: 1; }
+  .wordmark .q { color: #635bff; }
+  .brand-sub {
+    margin-left: 8px;
+    padding-left: 22px;
+    border-left: 1px solid rgba(35, 43, 64, .16);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    color: #6b7387;
+    line-height: 1.5;
+  }
+  .kicker {
+    margin-top: 42px;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .2em;
+    color: #7a6dff;
+  }
+  .kicker::before {
+    content: "";
+    width: 26px;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, #635bff, #3ecfbe);
+  }
+  h1 {
+    margin: 16px 0 0;
+    font-size: 64px;
+    line-height: 1.13;
+    font-weight: 800;
+    letter-spacing: -.035em;
+  }
+  h1 .accent {
+    background: linear-gradient(100deg, #5b4dff 8%, #8b7bff 46%, #2fbfae 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .lede {
+    margin: 20px 0 0;
+    width: 690px;
+    font-size: 20px;
+    line-height: 1.65;
+    color: #535c70;
+    letter-spacing: .005em;
+  }
+  .lede b { color: #232b40; font-weight: 700; }
+  .cmd {
+    margin-top: 26px;
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    height: 52px;
+    padding: 0 22px;
+    border-radius: 14px;
+    background: #17181c;
+    color: #f4f3ff;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 17px;
+    box-shadow: 0 12px 28px rgba(23, 24, 28, .16);
+  }
+  .cmd .prompt { color: #3ecfbe; font-weight: 700; }
+  .cmd .flag { color: #a99fff; }
+  .meta {
+    margin-top: 22px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: .12em;
+    color: #8a90a3;
+  }
+  .meta .dot { width: 4px; height: 4px; border-radius: 50%; background: #c2c7d4; }
+  .meta .pill {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(99, 91, 255, .2);
+    background: rgba(255, 255, 255, .6);
+    color: #635bff;
+    letter-spacing: .1em;
+  }
+
+  .right { position: absolute; right: 84px; top: 58px; width: 500px; height: 444px; }
+  .card-shadow {
+    position: absolute;
+    left: 24px;
+    top: 30px;
+    width: 452px;
+    height: 396px;
+    border-radius: 26px;
+    background: rgba(99, 91, 255, .12);
+    filter: blur(26px);
+  }
+  .card {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 470px;
+    padding: 20px 22px 18px;
+    border-radius: 24px;
+    background: rgba(255, 255, 255, .92);
+    border: 1px solid rgba(99, 91, 255, .16);
+    box-shadow: 0 30px 70px rgba(35, 43, 64, .14), 0 2px 0 rgba(255,255,255,.9) inset;
+    transform: rotate(-1.6deg);
+    backdrop-filter: blur(8px);
+  }
+  .card-head { display: flex; align-items: center; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid #eeecf8; }
+  .dots { display: flex; gap: 5px; }
+  .dots i { width: 8px; height: 8px; border-radius: 50%; background: #e3e0f2; }
+  .dots i:nth-child(1) { background: #ff8a8a; }
+  .dots i:nth-child(2) { background: #ffcf6b; }
+  .dots i:nth-child(3) { background: #3ecfbe; }
+  .card-title { margin-left: 6px; font-size: 13px; font-weight: 700; color: #6b7387; letter-spacing: .04em; }
+  .tag {
+    margin-left: auto;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: #f0edff;
+    color: #635bff;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .08em;
+  }
+  .plugin-row { display: flex; align-items: center; gap: 12px; padding: 16px 0 14px; }
+  .avatar {
+    width: 42px; height: 42px; border-radius: 12px;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, #f0edff, #e9fbf8);
+    color: #635bff; font-size: 14px; font-weight: 800;
+  }
+  .plugin-name { font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
+  .plugin-sub { margin-top: 3px; font-size: 12px; color: #98a2b3; font-weight: 600; }
+  .badge-clean {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 999px;
+    background: #e9f9f2; color: #0e8a5f; font-size: 12px; font-weight: 800;
+  }
+  .badge-clean i { width: 7px; height: 7px; border-radius: 50%; background: #12b76a; }
+  .score-row { display: flex; align-items: center; gap: 18px; }
+  .ring {
+    width: 106px; height: 106px; border-radius: 50%;
+    background: conic-gradient(#12b76a 0 94%, #edf0f5 94% 100%);
+    display: grid; place-items: center;
+  }
+  .ring-inner {
+    width: 82px; height: 82px; border-radius: 50%; background: #fff;
+    display: grid; place-items: center; text-align: center;
+  }
+  .ring strong { display: block; font-size: 28px; line-height: 1; letter-spacing: -.04em; }
+  .ring small { display: block; margin-top: 5px; font-size: 10px; font-weight: 800; letter-spacing: .12em; color: #0e8a5f; }
+  .bars { flex: 1; display: grid; gap: 10px; }
+  .bar-row { display: grid; grid-template-columns: 52px 1fr 28px; align-items: center; gap: 10px; font-size: 11px; font-weight: 700; color: #6b7387; }
+  .bar-row b { text-align: right; font-size: 12px; color: #232b40; }
+  .track { height: 7px; border-radius: 99px; background: #f0f1f6; overflow: hidden; }
+  .fill { height: 100%; border-radius: 99px; }
+  .matrix { margin-top: 16px; padding-top: 14px; border-top: 1px solid #eeecf8; display: flex; align-items: center; gap: 7px; }
+  .matrix span { font-size: 11px; font-weight: 800; color: #98a2b3; letter-spacing: .08em; margin-right: 3px; }
+  .ver {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 8px; border-radius: 7px;
+    background: #f7f6fd; border: 1px solid #e9e6fa;
+    font-family: Consolas, monospace; font-size: 11px; color: #5b6478; font-weight: 700;
+  }
+  .ver em { font-style: normal; color: #12b76a; }
+  .card-foot { margin-top: 14px; display: flex; align-items: center; gap: 10px; font-size: 11px; color: #8a90a3; font-weight: 700; }
+  .card-foot .sep { width: 3px; height: 3px; border-radius: 50%; background: #c8ccd8; }
+  .float-badge {
+    position: absolute;
+    left: 300px;
+    bottom: -8px;
+    transform: rotate(2.4deg);
+    padding: 9px 13px;
+    border-radius: 12px;
+    background: #fff;
+    border: 1px solid #e9e6fa;
+    box-shadow: 0 12px 30px rgba(35, 43, 64, .13);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .float-badge img { height: 26px; display: block; }
+  .float-badge small { font-size: 10px; font-weight: 800; color: #98a2b3; letter-spacing: .1em; }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="grid"></div>
+    <div class="orbit"></div>
+    <div class="orbit two"></div>
+    <img class="watermark" src="../dshq/dshq-qmark.svg" alt="" />
+
+    <section class="left">
+      <div class="brand">
+        <img src="../dshq/dshq-qmark.png" alt="dshq logo" />
+        <div class="wordmark">dsh<span class="q">q</span></div>
+        <div class="brand-sub">DSH 插件质量门禁<br />Plugin quality, certified.</div>
+      </div>
+
+      <div class="kicker">DEEPSEEK HARNESS PLUGIN QUALITY GATES</div>
+      <h1>能启动 ≠ 能卸载<br /><span class="accent">能加载 ≠ 能上生产</span></h1>
+      <p class="lede">
+        effect 泄漏、生命周期、HMR、<b>版本矩阵</b>、CI 门禁与徽章——<br />
+        给每个 DSH 插件做出厂质检。
+      </p>
+      <div class="cmd"><span class="prompt">$</span> dshq doctor <span class="flag">--plugin</span> ./my-plugin</div>
+      <div class="meta">
+        <span>DOCTOR · TEST · INSPECT · PROFILE · CERTIFY</span>
+        <span class="dot"></span>
+        <span class="pill">MIT</span>
+      </div>
+    </section>
+
+    <aside class="right">
+      <div class="card-shadow"></div>
+      <div class="card">
+        <div class="card-head">
+          <div class="dots"><i></i><i></i><i></i></div>
+          <div class="card-title">dshq inspect · report v1</div>
+          <div class="tag">REAL DSH</div>
+        </div>
+        <div class="plugin-row">
+          <div class="avatar">DS</div>
+          <div>
+            <div class="plugin-name">dsh-weather-clean</div>
+            <div class="plugin-sub">v1.2.0 · DSH 0.3.1 · win32-x64</div>
+          </div>
+          <div class="badge-clean"><i></i>clean</div>
+        </div>
+        <div class="score-row">
+          <div class="ring"><div class="ring-inner"><div><strong>94</strong><small>CLEAN</small></div></div></div>
+          <div class="bars">
+            <div class="bar-row"><span>正确性</span><div class="track"><div class="fill" style="width:96%;background:#635bff"></div></div><b>96</b></div>
+            <div class="bar-row"><span>兼容性</span><div class="track"><div class="fill" style="width:100%;background:#5b8bf0"></div></div><b>100</b></div>
+            <div class="bar-row"><span>性能</span><div class="track"><div class="fill" style="width:88%;background:#3ecfbe"></div></div><b>88</b></div>
+            <div class="bar-row"><span>安全</span><div class="track"><div class="fill" style="width:92%;background:#f27d6b"></div></div><b>92</b></div>
+          </div>
+        </div>
+        <div class="matrix">
+          <span>DSH MATRIX</span>
+          <div class="ver">0.2.3 <em>✓</em></div>
+          <div class="ver">0.3.0 <em>✓</em></div>
+          <div class="ver">0.3.1 <em>✓</em></div>
+        </div>
+        <div class="card-foot">
+          <span>0 leaks</span><span class="sep"></span>
+          <span>5 effects</span><span class="sep"></span>
+          <span>412 ms load</span><span class="sep"></span>
+          <span>schema v1</span>
+        </div>
+      </div>
+      <div class="float-badge">
+        <img src="../../assets/readme/badge-clean.svg" alt="dshq badge" />
+        <small>README READY</small>
+      </div>
+    </aside>
+  </div>
+</body>
+</html>

@@ -1,0 +1,34 @@
+{
+  "name": "@dshq/probe",
+  "version": "0.1.1",
+  "type": "module",
+  "main": "index.js",
+  "description": "DSHQ probe injected into a temporary DSH profile.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "files": [
+    "index.js"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Seramys/dshq.git",
+    "directory": "packages/probe"
+  },
+  "homepage": "https://github.com/Seramys/dshq#readme",
+  "bugs": {
+    "url": "https://github.com/Seramys/dshq/issues"
+  },
+  "author": "dshq contributors",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "plugin"
+  ]
+}

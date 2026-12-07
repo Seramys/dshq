@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>v3 layout</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#f5f6fa;font-family:Inter,"Segoe UI","PingFang SC",sans-serif;padding:36px;color:#17181c}
+  .wrap{max-width:1020px;margin:0 auto}
+  h1{font-size:22px;letter-spacing:-.02em;margin-bottom:6px}
+  p{font-size:12.5px;color:#667085;margin-bottom:26px}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+  .card{background:#fff;border:1px solid #ecedf2;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:8px}
+  .stage{height:230px;display:grid;place-items:center;background:radial-gradient(120% 100% at 50% 0%,#fff,#f4f6ff);border:1px solid #f0f1f6;border-radius:12px}
+  .stage img{width:190px;height:190px;object-fit:contain;display:block}
+  .stage.wide img{width:210px;height:auto}
+  b{font-size:12.5px}
+  span{font-size:10.5px;color:#98a2b3;line-height:1.6}
+  .sizes{display:flex;align-items:flex-end;gap:20px;background:#fff;border:1px solid #ecedf2;border-radius:16px;padding:20px 24px;margin-top:16px}
+  .sizes .s{display:flex;flex-direction:column;align-items:center;gap:6px}
+  .sizes img{display:block}
+  .sizes em{font-size:9.5px;color:#98a2b3;font-style:normal}
+  h2{font-size:13px;margin:26px 0 10px}
+</style></head>
+<body><div class="wrap">
+  <h1>v3 · 把心跳线变成监测基线</h1>
+  <p>鲸鱼放大居中；心跳线从鲸鱼下方经过、收成勾，不再悬在背上；图标版同样处理。右边是原来的悬浮版对比。</p>
+  <div class="grid">
+    <div class="card"><div class="stage wide"><img src="reference/deepseek-whale-black.svg"></div><b>官方鲸鱼</b><span>黑色原版</span></div>
+    <div class="card"><div class="stage"><img src="dshq/dshq-mark-v2.svg"></div><b>上一版</b><span>心跳悬在背上 + 星光</span></div>
+    <div class="card"><div class="stage"><img src="dshq/dshq-mark-v3.svg"></div><b>v3 主标</b><span>监测基线 / 收成勾</span></div>
+    <div class="card"><div class="stage"><img src="dshq/dshq-icon-v3.svg"></div><b>v3 图标</b><span>圆角方块 / favicon</span></div>
+  </div>
+
+  <h2>小尺寸</h2>
+  <div class="sizes">
+    <div class="s"><img src="dshq/dshq-mark-v3.svg" width="96" height="96"><em>96</em></div>
+    <div class="s"><img src="dshq/dshq-mark-v3.svg" width="48" height="48"><em>48</em></div>
+    <div class="s"><img src="dshq/dshq-mark-v3.svg" width="32" height="32"><em>32</em></div>
+    <div class="s"><img src="dshq/dshq-mark-v3.svg" width="24" height="24"><em>24</em></div>
+    <div class="s"><img src="dshq/dshq-mark-v3.svg" width="16" height="16"><em>16</em></div>
+    <div style="width:1px;height:60px;background:#ecedf2;margin:0 10px"></div>
+    <div class="s"><img src="dshq/dshq-icon-v3.svg" width="48" height="48"><em>icon 48</em></div>
+    <div class="s"><img src="dshq/dshq-icon-v3.svg" width="32" height="32"><em>icon 32</em></div>
+    <div class="s"><img src="dshq/dshq-icon-v3.svg" width="16" height="16"><em>icon 16</em></div>
+  </div>
+</div></body></html>

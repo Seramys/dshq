@@ -1,0 +1,40 @@
+{
+  "name": "dshq",
+  "private": true,
+  "version": "0.1.1",
+  "description": "DSHQ — DSH plugin quality platform",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @dshq/core && npm run build -w @dshq/web && npm run build -w @dshq/cli && npm run build -w @dshq/registry && npm run build -w @dshq/dsh-plugin",
+    "build:core": "npm run build -w @dshq/core",
+    "build:cli": "npm run build -w @dshq/cli",
+    "build:web": "npm run build -w @dshq/web",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p packages/cli/tsconfig.json && tsc --noEmit -p packages/registry/tsconfig.json && tsc --noEmit -p packages/dsh-plugin/tsconfig.json && tsc --noEmit -p packages/web/tsconfig.json",
+    "dev:web": "npm run dev -w @dshq/web",
+    "dev:registry": "npm run dev -w @dshq/registry",
+    "dshq": "node packages/cli/dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsup": "^8.3.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Seramys/dshq.git"
+  },
+  "homepage": "https://github.com/Seramys/dshq#readme",
+  "bugs": {
+    "url": "https://github.com/Seramys/dshq/issues"
+  },
+  "author": "Seramys"
+}

@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>dshq what it is</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1200px;
+    height: 820px;
+    overflow: hidden;
+    font-family: "Segoe UI", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic", "PingFang SC", sans-serif;
+    color: #17181c;
+    background: #fbfbfe;
+  }
+  .canvas {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    padding: 42px 48px 34px;
+    overflow: hidden;
+    background:
+      radial-gradient(520px 380px at 0% 30%, rgba(62, 207, 190, .13), transparent 65%),
+      radial-gradient(520px 380px at 100% 30%, rgba(242, 125, 107, .11), transparent 65%),
+      #fbfbfe;
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image: radial-gradient(rgba(99, 91, 255, .09) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: radial-gradient(900px 640px at 50% 45%, #000 20%, transparent 82%);
+  }
+  header { position: relative; }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 9px;
+    font-size: 10.5px; font-weight: 800; letter-spacing: .2em; color: #7a6dff;
+  }
+  .kicker::before { content: ""; width: 22px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #635bff, #3ecfbe); }
+  h2 {
+    margin: 10px 0 0;
+    font-size: 38px;
+    line-height: 1.15;
+    font-weight: 800;
+    letter-spacing: -.03em;
+  }
+  h2 .accent { color: #635bff; }
+  .sub { margin: 8px 0 0; font-size: 15.5px; color: #5b6478; }
+  .sub b { color: #232b40; }
+
+  .cols { position: relative; display: flex; gap: 20px; margin-top: 24px; }
+  .col { width: 542px; }
+  .col-head {
+    height: 42px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 16px;
+    border-radius: 12px;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: .02em;
+  }
+  .col-head .ico {
+    width: 24px; height: 24px;
+    display: grid; place-items: center;
+    border-radius: 50%;
+  }
+  .col.is .col-head { background: #e7faf5; color: #0b8a5b; border: 1px solid #c9f2e5; }
+  .col.is .col-head .ico { background: #0b8a5b; color: #fff; }
+  .col.isnot .col-head { background: #fef1ef; color: #c9291d; border: 1px solid #f6d3ce; }
+  .col.isnot .col-head .ico { background: #c9291d; color: #fff; }
+  .col-head small { margin-left: auto; font-size: 10px; font-weight: 800; letter-spacing: .12em; opacity: .65; }
+
+  .rows { display: grid; gap: 8px; margin-top: 10px; }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 70px;
+    padding: 10px 14px;
+    border-radius: 13px;
+    background: #fff;
+    border: 1px solid #e9e7f8;
+    box-shadow: 0 6px 16px rgba(35, 43, 64, .045);
+    border-left: 3px solid var(--accent);
+  }
+  .col.is .row { --accent: #3ecfbe; }
+  .col.isnot .row { --accent: #f27d6b; }
+  .row .ri {
+    flex: none;
+    width: 24px; height: 24px;
+    display: grid; place-items: center;
+    border-radius: 50%;
+    background: var(--soft);
+    color: var(--ink);
+  }
+  .col.is .row { --soft: #e7faf5; --ink: #0b8a5b; }
+  .col.isnot .row { --soft: #fef1ef; --ink: #c9291d; }
+  .row b { display: block; font-size: 15.5px; font-weight: 800; line-height: 1.25; color: #232b40; }
+  .row p { margin: 3px 0 0; font-size: 12.5px; line-height: 1.3; color: #7b8396; }
+
+  .foot {
+    position: absolute;
+    left: 48px; right: 48px; bottom: 30px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 16px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, .82);
+    border: 1px solid #e9e7f8;
+    box-shadow: 0 8px 24px rgba(35, 43, 64, .05);
+    font-size: 12px;
+    font-weight: 700;
+    color: #6b7387;
+  }
+  .foot img { width: 22px; height: 22px; }
+  .foot b { color: #232b40; }
+  .foot .right { margin-left: auto; font-family: Consolas, "Cascadia Mono", monospace; font-size: 11px; letter-spacing: .06em; color: #8a90a3; }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="grid"></div>
+    <header>
+      <div class="kicker" id="kicker"></div>
+      <h2 id="title"></h2>
+      <p class="sub" id="sub"></p>
+    </header>
+    <div class="cols">
+      <section class="col is">
+        <div class="col-head"><span class="ico" data-icon="check"></span><span id="isLabel"></span><small>IS</small></div>
+        <div class="rows" id="isRows"></div>
+      </section>
+      <section class="col isnot">
+        <div class="col-head"><span class="ico" data-icon="cross"></span><span id="isnotLabel"></span><small>ISN'T</small></div>
+        <div class="rows" id="isnotRows"></div>
+      </section>
+    </div>
+    <div class="foot">
+      <img src="../dshq/dshq-qmark.png" alt="" />
+      <span><b>dshq</b> · <span id="footText"></span></span>
+      <span class="right">doctor · test · inspect · profile · certify</span>
+    </div>
+  </div>
+
+<script>
+const CHECK = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7"/></svg>'
+const CROSS = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg>'
+
+const DATA = {
+  zh: {
+    kicker: 'WHAT IT IS · WHAT IT ISN\'T',
+    title: '是什么 / <span class="accent">不是什么</span>',
+    sub: '一句话：做插件质量的执行层，<b>不做插件市场</b>。',
+    isLabel: 'dshq 是',
+    isnotLabel: 'dshq 不是',
+    foot: 'DSH 插件质量与治理平台',
+    is: [
+      ['插件质量的执行层', 'doctor · test · matrix · certify'],
+      ['可复现的 CLI 与报告', 'CI exit code · report schema v1'],
+      ['跨 DSH 版本的矩阵', '真实加载 / 卸载验证'],
+      ['只读的 Inspector 面板', '观察 · 触发 · 不做权威判定'],
+      ['企业可私有化的治理', 'registry · 策略 · 审计'],
+      ['best-effort 隔离', '临时 profile · 默认禁网 · 超时'],
+    ],
+    isnot: [
+      ['插件市场或目录', '不在 dshq 的范围内'],
+      ['只有 UI、没有命令行的仪表盘', '不可复现，不能进 CI'],
+      ['绑定某个 DSH 版本的工具', '跨版本才是核心价值'],
+      ['会改 DSH 核心、上传代码的插件', '只读观察，不上传'],
+      ['通用 APM / agent 任务评测平台', '那是另一个产品'],
+      ['安全边界', '不能用来跑真正恶意的代码'],
+    ],
+  },
+  en: {
+    kicker: 'WHAT IT IS · WHAT IT ISN\'T',
+    title: 'What it is / <span class="accent">what it isn\'t</span>',
+    sub: 'One line: an execution layer for plugin quality, <b>not a plugin marketplace</b>.',
+    isLabel: 'dshq is',
+    isnotLabel: 'dshq is not',
+    foot: 'DSH plugin quality & governance platform',
+    is: [
+      ['An execution layer for plugin quality', 'doctor · test · matrix · certify'],
+      ['Reproducible CLI and reports', 'CI exit code · report schema v1'],
+      ['A cross-version DSH matrix', 'real load / unload verification'],
+      ['A read-only Inspector panel', 'observe · trigger · never the authority'],
+      ['Self-hostable enterprise governance', 'registry · policy · audit'],
+      ['Best-effort isolation', 'temp profile · no network · timeouts'],
+    ],
+    isnot: [
+      ['A plugin marketplace or directory', 'out of scope'],
+      ['A UI-only dashboard with no CLI', 'not reproducible, cannot gate CI'],
+      ['A tool pinned to one DSH version', 'cross-version is the point'],
+      ['A plugin that mutates DSH core or uploads code', 'read-only, no upload'],
+      ['A general APM or agent-evaluation platform', 'a different product'],
+      ['A security boundary', 'do not run truly malicious code'],
+    ],
+  },
+  ja: {
+    kicker: 'WHAT IT IS · WHAT IT ISN\'T',
+    title: 'dshq であるもの / <span class="accent">そうでないもの</span>',
+    sub: 'ひとことで：プラグイン品質の実行レイヤー。<b>プラグインマーケットではない</b>。',
+    isLabel: 'dshq であるもの',
+    isnotLabel: 'dshq ではないもの',
+    foot: 'DSH プラグイン品質・ガバナンスプラットフォーム',
+    is: [
+      ['プラグイン品質の実行レイヤー', 'doctor · test · matrix · certify'],
+      ['再現可能な CLI とレポート', 'CI exit code · report schema v1'],
+      ['DSH バージョン間のマトリックス', '実際のロード・アンロード検証'],
+      ['読み取り専用の Inspector パネル', '観察・トリガー・判定はしない'],
+      ['企業向けの自己ホスト治理', 'registry · ポリシー · 監査'],
+      ['best-effort 分離', '一時 profile · デフォルト禁網 · タイムアウト'],
+    ],
+    isnot: [
+      ['プラグインマーケットやディレクトリ', '対象外'],
+      ['CLI のない UI だけのダッシュボード', '再現できず CI で止められない'],
+      ['特定の DSH バージョンに縛られたツール', 'クロスバージョンが価値'],
+      ['DSH コアを書き換えたりコードを送信するプラグイン', '読み取り専用・送信なし'],
+      ['汎用 APM / agent 評価プラットフォーム', '別プロダクト'],
+      ['セキュリティ境界', '真に悪意あるコードは実行しない'],
+    ],
+  },
+  ko: {
+    kicker: 'WHAT IT IS · WHAT IT ISN\'T',
+    title: 'dshq가 하는 것 / <span class="accent">하지 않는 것</span>',
+    sub: '한 줄로: plugin 품질 실행 계층. <b>plugin 마켓이 아닙니다</b>.',
+    isLabel: 'dshq가 하는 것',
+    isnotLabel: 'dshq가 하지 않는 것',
+    foot: 'DSH plugin 품질·거버넌스 플랫폼',
+    is: [
+      ['plugin 품질 실행 계층', 'doctor · test · matrix · certify'],
+      ['재현 가능한 CLI와 report', 'CI exit code · report schema v1'],
+      ['DSH 버전 간 매트릭스', '실제 로드·언로드 검증'],
+      ['읽기 전용 Inspector 패널', '관찰·트리거·판정하지 않음'],
+      ['기업용 self-host 거버넌스', 'registry · 정책 · 감사'],
+      ['best-effort 격리', '임시 profile · 기본 네트워크 차단 · 타임아웃'],
+    ],
+    isnot: [
+      ['plugin 마켓 또는 디렉터리', '범위 밖'],
+      ['CLI 없는 UI 전용 대시보드', '재현 불가, CI 게이트 불가'],
+      ['특정 DSH 버전에 묶인 도구', '버전 간 호환이 핵심'],
+      ['DSH core를 수정하거나 코드를 업로드하는 plugin', '읽기 전용, 업로드 없음'],
+      ['범용 APM / agent 평가 플랫폼', '다른 제품'],
+      ['보안 경계', '진짜 악성 코드는 실행하지 않음'],
+    ],
+  },
+  es: {
+    kicker: 'WHAT IT IS · WHAT IT ISN\'T',
+    title: 'Qué es / <span class="accent">qué no es</span>',
+    sub: 'En una frase: una capa de ejecución para la calidad de plugins, <b>no un marketplace</b>.',
+    isLabel: 'dshq es',
+    isnotLabel: 'dshq no es',
+    foot: 'Plataforma de calidad y gobernanza para plugins de DSH',
+    is: [
+      ['Una capa de ejecución para la calidad de plugins', 'doctor · test · matrix · certify'],
+      ['CLI y reports reproducibles', 'CI exit code · report schema v1'],
+      ['Una matriz entre versiones de DSH', 'verificación real de carga/descarga'],
+      ['Un panel Inspector de solo lectura', 'observar · disparar · nunca decidir'],
+      ['Gobernanza empresarial autoalojable', 'registry · política · auditoría'],
+      ['Aislamiento best-effort', 'profile temporal · sin red · timeouts'],
+    ],
+    isnot: [
+      ['Un marketplace o directorio de plugins', 'fuera de alcance'],
+      ['Un panel solo-UI sin CLI', 'no reproducible, no puede bloquear CI'],
+      ['Una herramienta atada a una versión de DSH', 'la compatibilidad es la clave'],
+      ['Un plugin que modifica el core de DSH o sube código', 'solo lectura, sin subida'],
+      ['Una plataforma general de APM o evaluación de agentes', 'otro producto'],
+      ['Una frontera de seguridad', 'no ejecutes código realmente malicioso'],
+    ],
+  },
+}
+
+const lang = new URLSearchParams(location.search).get('lang') || 'zh'
+const data = DATA[lang] || DATA.zh
+document.documentElement.lang = lang
+document.getElementById('kicker').textContent = data.kicker
+document.getElementById('title').innerHTML = data.title
+document.getElementById('sub').innerHTML = data.sub
+document.getElementById('isLabel').textContent = data.isLabel
+document.getElementById('isnotLabel').textContent = data.isnotLabel
+document.getElementById('footText').textContent = data.foot
+
+const renderRows = (target, rows, icon) => {
+  document.getElementById(target).innerHTML = rows.map(([title, desc]) => `
+    <div class="row">
+      <span class="ri">${icon}</span>
+      <div><b>${title}</b><p>${desc}</p></div>
+    </div>`).join('')
+}
+renderRows('isRows', data.is, CHECK)
+renderRows('isnotRows', data.isnot, CROSS)
+
+document.querySelectorAll('.col-head .ico').forEach((node) => {
+  node.innerHTML = node.dataset.icon === 'check' ? CHECK : CROSS
+})
+</script>
+</body>
+</html>

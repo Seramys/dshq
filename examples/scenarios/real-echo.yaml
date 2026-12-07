@@ -1,0 +1,13 @@
+id: real-echo
+name: 真实工具回显
+profile: web
+input: 调用 dshq_echo 回显一个值
+steps:
+  - type: tool
+    name: dshq_echo
+    args:
+      value: hello
+assertions:
+  - kind: toolCalled
+    value: dshq_echo
+  - kind: noError

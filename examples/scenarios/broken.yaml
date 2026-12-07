@@ -1,0 +1,13 @@
+id: broken-001
+name: 失败场景
+profile: web
+input: 查一下数据库
+steps:
+  - type: tool
+    name: broken_tool
+    durationMs: 120
+    error: databaseService unavailable
+assertions:
+  - kind: noError
+  - kind: toolCalled
+    value: broken_tool

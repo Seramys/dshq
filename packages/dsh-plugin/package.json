@@ -1,0 +1,85 @@
+{
+  "name": "@dshq/dsh-plugin",
+  "version": "0.1.1",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "default": "./dist/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "icon.svg"
+  ],
+  "scripts": {
+    "build": "tsup && node ../../scripts/wrap-client.mjs @dshq/dsh-plugin dist/client.cjs dist/client.js"
+  },
+  "dsh": {
+    "engines": {
+      "dsh": ">=0.2.2-rc.5"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    },
+    "description": "DSHQ — DSH plugin quality gate: real load/unload, effect ledger, score and CI verdict."
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.2-rc.5",
+    "react": ">=19"
+  },
+  "dependencies": {
+    "@dshq/cli": "0.1.1",
+    "@dshq/core": "0.1.1",
+    "@dshq/registry": "0.1.1"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "DSHQ — DSH plugin quality gate & certification: real unload, effect ledger, version matrix, CI score and badge.",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Seramys/dshq.git",
+    "directory": "packages/dsh-plugin"
+  },
+  "homepage": "https://github.com/Seramys/dshq#readme",
+  "bugs": {
+    "url": "https://github.com/Seramys/dshq/issues"
+  },
+  "author": "dshq contributors",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "plugin",
+    "quality",
+    "quality-gate",
+    "plugin-certification",
+    "doctor",
+    "effect-leak",
+    "unload",
+    "lifecycle",
+    "hmr",
+    "compatibility-matrix",
+    "ci",
+    "dshq"
+  ],
+  "icon": "icon.svg"
+}

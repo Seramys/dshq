@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="dshq">
+  <title>dshq — one color</title>
+  <defs>
+    <mask id="knockout">
+      <rect width="256" height="256" fill="#FFFFFF"/>
+      <path d="M60 180 C76 168 96 162 120 162 C144 162 166 170 178 180 C158 186 134 188 108 188 C88 188 72 185 60 180 Z" fill="#000000"/>
+      <circle cx="86" cy="142" r="6.5" fill="#000000"/>
+    </mask>
+  </defs>
+
+  <path d="M190 146 C206 142 220 130 230 112 C234 106 242 110 241 117 C238 134 230 148 220 158 C232 160 242 167 248 176 C251 182 245 188 239 184 C225 175 210 163 198 150 Z"
+        fill="#232B40" stroke="#232B40" stroke-width="7" stroke-linejoin="round"/>
+
+  <path d="M44 156 C44 122 68 100 102 100 C136 100 164 112 182 132 C192 143 200 154 204 164 C207 173 202 182 192 183 C174 185 154 185 136 185 L78 185 C56 185 44 172 44 156 Z"
+        fill="#232B40" stroke="#232B40" stroke-width="8" stroke-linejoin="round" mask="url(#knockout)"/>
+
+  <path d="M128 100 L128 86 L138 86 L144 64 L154 104 L162 86 L174 86 L184 98 L204 68"
+        fill="none" stroke="#232B40" stroke-width="9"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <path d="M230 46 C232.2 56.2 237.2 61.2 247.4 63.4 C237.2 65.6 232.2 70.6 230 80.8 C227.8 70.6 222.8 65.6 212.6 63.4 C222.8 61.2 227.8 56.2 230 46 Z"
+        fill="#232B40"/>
+</svg>
