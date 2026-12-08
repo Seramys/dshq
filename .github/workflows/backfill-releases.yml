@@ -1,0 +1,56 @@
+# 给已经存在的 tag 补建 GitHub Release。
+#
+# 平时的 Release 由 release.yml 在发 tag 时自动创建；这个工作流只用来补齐
+# 历史上漏掉的版本。可以重复跑：已有 Release 的 tag 会跳过。
+#
+# 用法：Actions → Backfill releases → Run workflow。
+
+name: Backfill releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: 要补的 tag，逗号分隔；留空表示所有缺 Release 的 v* tag
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create missing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAGS: ${{ inputs.tags }}
+        run: |
+          set -uo pipefail
+          if [ -n "$INPUT_TAGS" ]; then
+            IFS=',' read -ra TAGS <<< "$INPUT_TAGS"
+          else
+            mapfile -t TAGS < <(git tag -l 'v*' | sort -V)
+          fi
+          for tag in "${TAGS[@]}"; do
+            tag="$(echo "$tag" | tr -d '[:space:]')"
+            [ -z "$tag" ] && continue
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "skip $tag (release exists)"
+              continue
+            fi
+            notes="docs/release-notes-${tag}.md"
+            args=(release create "$tag" --repo "$GITHUB_REPOSITORY" --title "dshq ${tag}")
+            if [ -f "$notes" ]; then
+              args+=(--notes-file "$notes")
+            else
+              echo "::notice::no $notes; generating notes for $tag"
+              args+=(--generate-notes)
+            fi
+            gh "${args[@]}" && echo "created $tag"
+          done

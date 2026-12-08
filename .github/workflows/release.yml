@@ -11,7 +11,7 @@ on:
         default: true
 
 permissions:
-  contents: read
+  contents: write # 发版后回写 action.yml 里钉住的版本与摘要
   id-token: write # npm provenance
   statuses: write # 失败原因写进 commit status
 
@@ -167,11 +167,16 @@ jobs:
       - name: Pin the CLI version and digest in action.yml
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
+        # 这一步失败不能把「发布成功」变成红叉：包已经上了 npm，
+        # 回写失败只是 action.yml 晚一版更新。
+        continue-on-error: true
         run: |
-          set -euo pipefail
+          set -uo pipefail
           VERSION=$(node -p "require('./package.json').version")
-          # 只读分析，不需要安装依赖：脚本用 fetch 读 tarball。
-          node scripts/pin-action.mjs "$VERSION"
+          if ! node scripts/pin-action.mjs "$VERSION"; then
+            echo "::warning::could not compute the digest for @dshq/cli@${VERSION}; run scripts/pin-action.mjs by hand"
+            exit 0
+          fi
           if git diff --quiet -- action.yml; then
             echo "action.yml already pins ${VERSION}"
             exit 0
@@ -180,5 +185,42 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add action.yml
           git commit -m "chore: pin @dshq/cli@${VERSION} in action.yml"
-          # 直接推到 main：tag 已经指向发布提交，不能再改。
-          git push origin "HEAD:main"
+          # tag 已经指向发布提交，不能再改；推到 main。
+          # 推不上去就只留一条 warning：npm 已经发布成功，回写失败不该让整次
+          # 发布显示成红的。手动补：node scripts/pin-action.mjs <version>。
+          if ! git push origin "HEAD:main"; then
+            echo "::warning::could not push the action.yml pin; run scripts/pin-action.mjs and commit it by hand"
+          fi
+          exit 0
+
+      - name: Publish the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        # 与上一步同理：Release 页只是展示，失败不该让 npm 发布显示成红的。
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -uo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          notes="docs/release-notes-${TAG}.md"
+          if [ ! -f "$notes" ]; then
+            echo "::warning::no $notes; the Release will use an auto-generated body"
+            notes=""
+          fi
+          # 已有同名 Release 就跳过，重推 tag 时不会报错。
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "release $TAG already exists"
+            exit 0
+          fi
+          title="dshq ${TAG}"
+          args=(release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$title" --latest)
+          if [ -n "$notes" ]; then
+            args+=(--notes-file "$notes")
+          else
+            args+=(--generate-notes)
+          fi
+          if ! gh "${args[@]}"; then
+            echo "::warning::could not create the GitHub Release for $TAG"
+          fi
