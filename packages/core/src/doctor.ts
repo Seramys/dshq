@@ -1,4 +1,5 @@
 import semver from 'semver'
+import { applyAccept, loadAccept, parseCliAccept } from './accept.js'
 import { analyzePlugin } from './analyze.js'
 import { runRealDsh } from './dsh-adapter.js'
 import { emptyLedger, simulatePlugin } from './mock-cordis.js'
@@ -201,7 +202,22 @@ export async function doctor(options: DoctorOptions): Promise<DoctorResult> {
         ? result.explicitScenarios
         : result.scenarios
       real = true
-      effectiveOptions = { ...options, dshVersion: result.dshVersion }
+      effectiveOptions = {
+        ...options,
+        dshVersion: result.dshVersion,
+        isolationBackend: result.isolationBackend,
+      }
+      // 降级必须显式可见：报告里只写 isolation: sandbox 会让人以为跑的是 Docker。
+      if (result.isolationDowngrade) {
+        findings.push({
+          ruleId: 'runtime/sandbox-fallback',
+          severity: 'warn',
+          evidenceStrength: 'observed',
+          message: `请求了沙箱隔离，实际使用 ${result.isolationBackend ?? 'best-effort'}：${result.isolationDowngrade}`,
+          target: 'runtime',
+          fix: '启动 Docker（或安装 WSL2）后重跑；不同后端的结果不能互相替代。',
+        })
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       findings.push({
@@ -326,10 +342,49 @@ export async function doctor(options: DoctorOptions): Promise<DoctorResult> {
     })
   }
 
+  // 声明式豁免：命中的发现移出计分，单独列在报告的 accepted 里。
+  // 声明文件本身写错（缺 reason、日期非法）是真错误，直接进 findings。
+  const declared = await loadAccept(options.pluginDir)
+  const cliAccept = parseCliAccept(options.accept)
+  const acceptResult = applyAccept(findings, [...declared.entries, ...cliAccept], {
+    pluginDir: options.pluginDir,
+  })
+  const acceptedFindings = acceptResult.accepted
+  const scoredFindings = [...acceptResult.findings, ...declared.problems]
+  const acceptProblems = declared.problems
+  if (acceptResult.stale.length) {
+    acceptProblems.push({
+      ruleId: 'accept/stale',
+      severity: 'info',
+      evidenceStrength: 'observed',
+      message: `有 ${acceptResult.stale.length} 条豁免没有命中任何发现，可以删掉：${acceptResult.stale
+        .map((entry) => `${entry.rule}${entry.target ? ` (${entry.target})` : ''}`)
+        .join('、')}`,
+      target: declared.source ?? 'dshq.config.json',
+    })
+  }
+  const expired = [...declared.entries, ...cliAccept].filter(
+    (entry) => entry.expires && Date.parse(entry.expires) < Date.now(),
+  )
+  if (expired.length) {
+    acceptProblems.push({
+      ruleId: 'accept/expired',
+      severity: 'warn',
+      evidenceStrength: 'observed',
+      message: `有 ${expired.length} 条豁免已过期，对应告警已恢复：${expired
+        .map((entry) => `${entry.rule}${entry.target ? ` (${entry.target})` : ''}`)
+        .join('、')}`,
+      target: declared.source ?? 'dshq.config.json',
+      fix: '续期（改 expires）或修掉问题后删除该条豁免。',
+    })
+  }
+
   const report = buildReport({
     analysis,
     ledger: simulation.ledger,
-    findings,
+    findings: [...scoredFindings, ...acceptProblems],
+    accepted: acceptedFindings,
+    acceptSource: declared.source,
     scenarios,
     matrix,
     options: effectiveOptions,
@@ -338,7 +393,8 @@ export async function doctor(options: DoctorOptions): Promise<DoctorResult> {
   return {
     analysis,
     ledger: simulation.ledger,
-    findings,
+    findings: [...scoredFindings, ...acceptProblems],
+    accepted: acceptedFindings,
     report,
   }
 }

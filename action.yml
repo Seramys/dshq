@@ -39,9 +39,13 @@ inputs:
     required: false
     default: dshq-report.json
   fail-on:
-    description: error | warning | never
+    description: error | warning | broken | never
     required: false
     default: error
+  accept:
+    description: Comma separated one-off acceptances, e.g. "security/no-unsafe-spawn:lib/agy.js".
+    required: false
+    default: ""
 
 outputs:
   score:
@@ -56,6 +60,9 @@ outputs:
   warnings:
     description: Number of warning findings.
     value: ${{ steps.summary.outputs.warnings }}
+  accepted:
+    description: Number of findings silenced by dshq.config.json or accept.
+    value: ${{ steps.summary.outputs.accepted }}
 
 runs:
   using: composite
@@ -65,21 +72,38 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
+        # 版本与 tarball 摘要一起钉死。uses: Seramys/dshq@<sha> 钉住了这个
+        # 文件，所以这两个值也就钉住了：换一个字节，下面那步会在执行前失败。
+        # 发版工作流会自动改写这两行（见 scripts/pin-action.mjs）。
+        DSHQ_CLI_VERSION: 0.1.8
+        DSHQ_CLI_SHA512: 5bcafa8497030777a9d79fd01386cf29119bc361bc8173b5bab45fd15b88776cbf23254d953315a36b88b0a50fd8430259ec420808a3324c17ea3258c751d1a6
       run: |
         set -euo pipefail
         ACTION_PATH="${ACTION_PATH//\\//}"
-        # 已发布到 npm 时直接用全局 CLI；未发布时从 action 仓库源码构建，
-        # 这样在 npm 发布之前 action 也能用。
-        if npm view @dshq/cli version >/dev/null 2>&1; then
-          npm install -g @dshq/cli@latest
-          echo "cmd=dshq" >> "$GITHUB_OUTPUT"
-        else
-          echo "::notice::@dshq/cli is not published yet; building from the action repository"
+        if [ -z "${DSHQ_CLI_VERSION}" ] || [ "${DSHQ_CLI_VERSION}" = "PLACEHOLDER_VERSION" ]; then
+          echo "::notice::no pinned @dshq/cli version; building from the action repository"
           npm --prefix "$ACTION_PATH" ci
           npm --prefix "$ACTION_PATH" run build:core
           npm --prefix "$ACTION_PATH" run build:cli
           echo "cmd=node $ACTION_PATH/packages/cli/dist/index.js" >> "$GITHUB_OUTPUT"
+          exit 0
         fi
+        work="${RUNNER_TEMP:-/tmp}/dshq-cli"
+        mkdir -p "$work"
+        cd "$work"
+        # 不手拼 tarball URL：scoped 包的裸路径在 GitHub 出口上会 404。
+        # npm pack 走 npm 自己的解析，拿到文件后仍然按字节校验。
+        npm pack "@dshq/cli@${DSHQ_CLI_VERSION}" --pack-destination "$work" --loglevel=error > /dev/null
+        tarball="$work/dshq-cli-${DSHQ_CLI_VERSION}.tgz"
+        if [ -n "${DSHQ_CLI_SHA512}" ] && [ "${DSHQ_CLI_SHA512}" != "PLACEHOLDER_SHA512" ]; then
+          echo "${DSHQ_CLI_SHA512}  ${tarball}" | sha512sum --check --strict
+        else
+          echo "::warning::@dshq/cli@${DSHQ_CLI_VERSION} is not pinned by digest; set DSHQ_CLI_SHA512"
+        fi
+        npm init -y > /dev/null
+        # 只读分析，不需要任何安装期钩子。
+        npm install --no-save --ignore-scripts "$tarball" > /dev/null
+        echo "cmd=node $work/node_modules/@dshq/cli/dist/index.js" >> "$GITHUB_OUTPUT"
 
     - name: Run dshq doctor
       id: doctor
@@ -93,11 +117,18 @@ runs:
         INPUT_MATRIX: ${{ inputs.matrix }}
         INPUT_SCENARIOS: ${{ inputs.scenarios }}
         INPUT_ALLOW_UNTESTED: ${{ inputs.allow-untested }}
+        INPUT_ACCEPT: ${{ inputs.accept }}
         INPUT_REPORT: ${{ inputs.report }}
       run: |
         set -euo pipefail
         ARGS=(doctor --plugin "$INPUT_PLUGIN" --profile "$INPUT_PROFILE" --json --out "$INPUT_REPORT")
         if [ "$INPUT_REAL" = "true" ]; then ARGS+=(--real); fi
+        if [ -n "$INPUT_ACCEPT" ]; then
+          IFS=',' read -ra ENTRIES <<< "$INPUT_ACCEPT"
+          for entry in "${ENTRIES[@]}"; do
+            [ -n "$entry" ] && ARGS+=(--accept "$entry")
+          done
+        fi
         if [ -n "$INPUT_DSH_VERSION" ]; then ARGS+=(--dsh-version "$INPUT_DSH_VERSION"); fi
         if [ -n "$INPUT_MATRIX" ]; then ARGS+=(--matrix "$INPUT_MATRIX"); fi
         if [ -n "$INPUT_SCENARIOS" ]; then ARGS+=(--scenario "$INPUT_SCENARIOS"); fi
@@ -128,15 +159,19 @@ runs:
         const report = JSON.parse(fs.readFileSync(file, 'utf8'))
         const errors = report.findings.filter((f) => f.severity === 'error')
         const warnings = report.findings.filter((f) => f.severity === 'warn')
+        const accepted = report.accepted ?? []
         const out = process.env.GITHUB_OUTPUT
         fs.appendFileSync(out, `score=${report.score}\n`)
         fs.appendFileSync(out, `badge=${report.badge}\n`)
         fs.appendFileSync(out, `errors=${errors.length}\n`)
         fs.appendFileSync(out, `warnings=${warnings.length}\n`)
+        fs.appendFileSync(out, `accepted=${accepted.length}\n`)
         const summary = [
           `## dshq · ${report.plugin.name}@${report.plugin.version}`,
           '',
-          `**Score:** ${report.score} · **${report.badge}** · \`${report.isolation}\``,
+          `**Score:** ${report.score} · **${report.badge}** · \`${report.isolation}${
+            report.isolationBackend ? ` / ${report.isolationBackend}` : ''
+          }\``,
           '',
           `| dimension | score |`,
           `| --- | --- |`,
@@ -145,16 +180,26 @@ runs:
           `| performance | ${report.dimensions?.performance ?? '—'} |`,
           `| security | ${report.dimensions?.security ?? '—'} |`,
           '',
-          `**${errors.length} errors · ${warnings.length} warnings**`,
+          `**${errors.length} errors · ${warnings.length} warnings${
+            accepted.length ? ` · ${accepted.length} accepted` : ''
+          }**`,
         ]
         for (const finding of [...errors, ...warnings].slice(0, 10)) {
           summary.push(`- \`${finding.ruleId}\` ${finding.message}`)
+        }
+        if (accepted.length) {
+          summary.push('', `<details><summary>Accepted (${accepted.length})</summary>`, '')
+          for (const finding of accepted.slice(0, 20)) {
+            summary.push(`- \`${finding.ruleId}\` ${finding.message}`)
+          }
+          summary.push('', '</details>')
         }
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n')
         if (failOn === 'never') process.exit(0)
         if (doctorCode === '2') process.exit(1)
         if (doctorCode !== '0') process.exit(1)
         if (failOn === 'warning' && warnings.length) process.exit(1)
+        if (failOn === 'broken' && report.badge === 'broken') process.exit(1)
         NODE
 
     - name: Upload report

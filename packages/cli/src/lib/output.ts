@@ -44,6 +44,20 @@ export function printDoctorSummary(result: DoctorResult): void {
     if (finding.fix) console.log(`         ${pc.dim(`→ ${finding.fix}`)}`)
   }
   if (findings.length > 20) console.log(pc.dim(`  … ${findings.length - 20} more`))
+
+  const accepted = report.accepted ?? []
+  if (accepted.length) {
+    console.log('')
+    console.log(
+      pc.dim(
+        `${accepted.length} 条发现已声明接受（${report.acceptSource ?? 'accept'}），不计分：`,
+      ),
+    )
+    for (const finding of accepted.slice(0, 10)) {
+      console.log(pc.dim(`  ${finding.ruleId}  ${finding.message}`))
+    }
+    if (accepted.length > 10) console.log(pc.dim(`  … ${accepted.length - 10} more`))
+  }
   console.log('')
 }
 

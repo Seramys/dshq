@@ -1,6 +1,6 @@
 {
   "name": "@dshq/core",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,7 +17,7 @@
     "build": "tsup src/index.ts --format esm --dts --clean --sourcemap --external typescript"
   },
   "dependencies": {
-    "@dshq/probe": "0.1.8",
+    "@dshq/probe": "0.1.9",
     "execa": "^9.5.2",
     "fast-glob": "^3.3.2",
     "jiti": "^2.4.2",

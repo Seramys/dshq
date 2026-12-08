@@ -251,6 +251,11 @@ export const ReportSchema = z.object({
     cwd: z.string().optional(),
   }),
   isolation: z.enum(['best-effort', 'sandbox']),
+  /**
+   * 真实模式下实际生效的后端。`isolation` 只说明“有没有隔离”，
+   * 这里说明“用的是哪一层”，避免以为在跑 Docker 实际降级到了 WSL。
+   */
+  isolationBackend: z.enum(['docker', 'podman', 'wsl', 'bwrap', 'best-effort']).optional(),
   /** `mock` = Cordis-shaped simulator; `dsh` = a real @deepseek-ai/dsh process. */
   runtime: z.enum(['mock', 'dsh']).default('mock'),
   score: z.number(),
@@ -272,6 +277,13 @@ export const ReportSchema = z.object({
   scenarios: z.array(ScenarioResultSchema),
   matrix: z.array(MatrixEntrySchema).optional(),
   findings: z.array(FindingSchema),
+  /**
+   * 被 dshq.config.json / --accept 显式声明掉的发现。不计分，但保留在报告里，
+   * 让“这条告警为什么没出现”有据可查。
+   */
+  accepted: z.array(FindingSchema).optional(),
+  /** 声明来自哪个文件（dshq.config.json 或 package.json#dshq）。 */
+  acceptSource: z.string().optional(),
   stats: z
     .object({
       files: z.number(),
@@ -379,11 +391,17 @@ export interface DoctorOptions {
   hmr?: boolean
   /** 版本矩阵每开始测一个版本时回调，用于 UI 显示真实进度；返回 false 可取消剩余版本。 */
   onMatrixVersion?: (info: { dshVersion: string; index: number; total: number }) => boolean | void
+  /** 命令行临时豁免，形如 `rule:target`；与 dshq.config.json 的 accept 同一套匹配。 */
+  accept?: string[]
+  /** 真实模式实际使用的隔离后端；未使用真实模式时为空。 */
+  isolationBackend?: 'docker' | 'podman' | 'wsl' | 'bwrap' | 'best-effort'
 }
 
 export interface DoctorResult {
   analysis: PluginAnalysis
   ledger: EffectLedger
   findings: Finding[]
+  /** 被 dshq.config.json / --accept 声明掉的发现，不计分但保留在报告里。 */
+  accepted: Finding[]
   report: Report
 }

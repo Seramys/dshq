@@ -49,6 +49,11 @@ program
   .option('--scenario <glob>', 'scenario YAML glob')
   .option('--dsh-version <version>', 'label the DSH version in the report')
   .option('--sandbox', 'run the real DSH runtime inside a container (Docker/Podman)')
+  .option(
+    '--accept <rule:target>',
+    'accept a finding for this run (repeatable), e.g. security/no-unsafe-spawn:lib/agy.js',
+    (value: string, list: string[] = []) => [...list, value],
+  )
   .action((options) => void doctorCommand(options))
 
 program
@@ -134,9 +139,10 @@ program
 
 program
   .command('badge')
-  .description('render an SVG badge from a report')
+  .description('print a hosted badge URL, or render an SVG when there is no registry')
   .option('-r, --report <file>', 'report JSON')
-  .option('-o, --out <file>', 'output SVG')
+  .option('-o, --out <file>', 'output SVG (only used without a registry)')
+  .option('--registry <url>', 'registry base URL; prints its hosted badge address')
   .action((options) => void badgeCommand(options))
 
 program

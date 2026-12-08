@@ -81,6 +81,10 @@ export interface RealDshResult {
   sandboxFallback?: string
   /** 实际生效的隔离方式描述（例如 docker · node:22 · 只读挂载）。 */
   sandboxDescription?: string
+  /** 实际生效的隔离后端；未使用沙箱时为 best-effort。 */
+  isolationBackend?: 'docker' | 'podman' | 'wsl' | 'bwrap' | 'best-effort'
+  /** 想要的隔离后端与实际生效的不一致时，这里记录原因。 */
+  isolationDowngrade?: string
 }
 
 let node24Cache: string | undefined
@@ -1221,6 +1225,10 @@ ${(result.stderr || result.stdout).slice(-1500)}`,
       kept: keep,
       ...(sandboxFallback ? { sandboxFallback } : {}),
       ...(sandbox ? { sandboxDescription: describeSandbox(sandbox) } : {}),
+      isolationBackend: sandbox?.backend ?? 'best-effort',
+      ...(options.isolation === 'sandbox' && !sandbox
+        ? { isolationDowngrade: sandboxFallback ?? '没有可用的隔离后端' }
+        : {}),
     }
   } catch (error) {
     await restoreHmrFile()

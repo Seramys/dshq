@@ -1,15 +1,77 @@
-# GitHub Action 与 CI
+# 在 CI 里用 dshq
 
-> composite action、PR 评论、仓库内 CI 与 DSH 版本矩阵。
+> 三种接入方式，按“徽章能不能自己变”排序。
 >
 > 返回 [README](../README.md)。
 
-## 在别的仓库里使用
+## 先选一种
+
+| 方式 | 徽章会自己变吗 | 需要什么 |
+| --- | --- | --- |
+| [可复用工作流（推荐）](#方式一可复用工作流推荐) | 会，每次 CI 推到 `gh-pages` | 仓库写权限 |
+| [配置了 registry](#方式二registry-托管徽章) | 会，每次发布报告后更新 | 一个 registry 实例 |
+| [只用 composite action](#方式三只用-composite-action) | 不会 | 无 |
+
+**不要把生成好的 SVG 提交进仓库。** 提交进去的徽章只会停在生成那一刻的数字，之后 CI 红十次它还是原样——这比没有徽章更误导人。
+
+## 方式一：可复用工作流（推荐）
+
+三行接入：
+
+```yaml
+name: dshq
+on: [push, pull_request]
+permissions:
+  contents: write
+
+jobs:
+  quality:
+    uses: Seramys/dshq/.github/workflows/badge.yml@v1
+```
+
+它在默认分支上跑完检查后，把徽章推到 `gh-pages`。README 引用那一份：
+
+```markdown
+[![dshq](https://raw.githubusercontent.com/OWNER/REPO/gh-pages/dshq.svg)](https://github.com/OWNER/REPO/actions/workflows/dshq.yml)
+```
+
+可用输入：
+
+| 输入 | 默认 | 说明 |
+| --- | --- | --- |
+| `plugin` | `.` | 插件目录 |
+| `fail-on` | `broken` | `error` / `warning` / `broken` / `never` |
+| `accept` | 空 | 逗号分隔的一次性豁免，见 [accept.md](accept.md) |
+| `publish-branch` | `gh-pages` | 徽章发布到哪个分支 |
+
+输出：`score`、`badge`。
+
+> PR 上只跑检查、不写分支；`gh-pages` 只在默认分支更新。
+
+## 方式二：registry 托管徽章
+
+如果团队有 registry（自建或内部），报告发布后徽章地址自动更新：
+
+```bash
+dshq badge --report dshq-report.json --registry https://dshq.example.com
+```
+
+输出：
+
+```
+badge → https://dshq.example.com/badge/<plugin>.svg
+  [![dshq 99 clean]](https://dshq.example.com/badge/<plugin>.svg)
+```
+
+也可以设环境变量 `DSHQ_REGISTRY_URL`，`dshq badge` 会优先用它，不再落盘 SVG。
+
+## 方式三：只用 composite action
+
+不需要徽章时，直接用 action：
 
 ```yaml
 name: dshq
 on: [pull_request]
-
 permissions:
   contents: read
   pull-requests: write   # 需要自动评论时
@@ -21,13 +83,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: Seramys/dshq@main
+      - uses: Seramys/dshq@v1
         with:
           plugin: .
-          profile: web
-          real: "false"
-          dsh-version: "0.2.2-rc.5"
-          matrix: "0.2.2-rc.5"
           allow-untested: "true"
           fail-on: error
 ```
@@ -43,63 +101,72 @@ jobs:
 | `matrix` | 空 | 逗号分隔的矩阵版本 |
 | `scenarios` | 空 | 场景 YAML glob |
 | `allow-untested` | `true` | 没跑矩阵也允许 clean |
+| `accept` | 空 | 逗号分隔的一次性豁免 |
 | `report` | `dshq-report.json` | 报告输出路径 |
-| `fail-on` | `error` | `error` / `warning` / `never` |
+| `fail-on` | `error` | `error` / `warning` / `broken` / `never` |
 
-输出：`score`、`badge`、`errors`、`warnings`。
+输出：`score`、`badge`、`errors`、`warnings`、`accepted`。
 
-> `@dshq/cli` 还没发布到 npm 时，action 会自动从 action 仓库源码构建
-> （`npm ci` + `build:core` + `build:cli`），所以现在就能用，不依赖 npm 发布。
+## 扫描器怎么钉
+
+action 运行时下载 `@dshq/cli`，版本和 tarball 的 sha512 都写在 `action.yml` 里：
+
+```yaml
+DSHQ_CLI_VERSION: 0.1.8
+DSHQ_CLI_SHA512: 5bcafa84…
+```
+
+`uses: Seramys/dshq@<commit-sha>` 钉住了 action 文件，所以这两个值也跟着钉住。下载后先校验摘要，再安装，换一个字节就在执行前失败。
+
+安装用 `npm pack` 拿 tarball，不手拼下载地址——scoped 包的裸路径在 GitHub runner 上会 404。
+
+要升级，改 `action.yml` 里的这两行；`node scripts/pin-action.mjs <version>` 会从 npm 读出摘要并改写。发版工作流也会自动跑它。
+
+## 只读分析，不执行插件
+
+`--no-runtime` 只做静态分析，不启动 DSH、不跑插件代码。CI 里默认用它，确定性最强。
+
+真实模式（`--real --sandbox`）会在 Docker 容器里跑一个真实 DSH 进程，能查加载/卸载、effect 泄漏和跨版本矩阵，但需要 Docker，而且慢得多。它适合定期跑，不适合每个 PR。
+
+真实模式降级时会明确写进报告：
+
+```json
+{
+  "isolation": "sandbox",
+  "isolationBackend": "wsl"
+}
+```
+
+同时产出一条 `runtime/sandbox-fallback` 警告。不同后端的结果不能互相替代，看到降级要当回事。
 
 ## 仓库内的工作流
 
 ### `.github/workflows/dshq.yml` — CI
 
-- **test**：Ubuntu + Windows，Node 22；`npm ci` → `build` → `typecheck` → `test`；
-- **action**：用本地 `uses: ./` 跑一遍 composite action（`examples/clean-plugin`，mock 运行时）；
-- **matrix-smoke**：每次 push 用 mock 跑一遍矩阵代码路径（`--matrix 0.2.2-rc.5`），不上真实 DSH；
-- **package**：`node scripts/release.mjs` 做 npm pack dry-run，检查包内容与体积。
+- **test**：Ubuntu + Windows，Node 22；`npm ci` → `build` → `typecheck` → `test`
+- **action**：用本地 `uses: ./` 跑一遍 composite action（`examples/clean-plugin`，mock 运行时）
+- **matrix-smoke**：每次 push 用 mock 跑一遍矩阵代码路径
+- **package**：`node scripts/release.mjs` 做 npm pack dry-run，检查包内容与体积
 
 ### `.github/workflows/release.yml` — npm 发布
 
-- 触发方式：推送 `v*` tag，或手动 `workflow_dispatch`（默认 dry-run）；
-- 校验 tag 与 `package.json` 版本一致；
-- 按 probe → core → cli → registry → dsh-plugin 发布，`--provenance` 绑定 GitHub 仓库；
-- 需要 `NPM_TOKEN` secret 和 npm `@dshq` organization。
+- 触发：推送 `v*` tag，或手动 `workflow_dispatch`（默认 dry-run）
+- 校验 tag 与 `package.json` 版本一致
+- 按 probe → core → cli → registry → dsh-plugin 发布，`--provenance` 绑定仓库
+- 发布后校验 npm 上的 tarball 真的包含 `cordis.patch.yml`
+- 跑 `scripts/pin-action.mjs`，把新版本的摘要写回 `action.yml`
+
+### `.github/workflows/badge.yml` — 给别的仓库用的可复用工作流
+
+见上文「方式一」。
 
 ### `.github/workflows/matrix.yml` — DSH 版本矩阵
 
-手动触发（Actions → DSH matrix → Run workflow），输入：
+手动触发，输入：
 
 | 输入 | 说明 |
 | --- | --- |
 | `plugin_path` | 仓库内的插件目录，例如 `examples/real-plugin` |
 | `versions` | 逗号分隔，例如 `0.2.2-rc.5,0.2.3-alpha.4` |
 | `real` | 是否真实安装/启动 DSH（默认 true） |
-| `publish` | 是否把报告发布到注册表（需要 secrets） |
-
-每个版本一个并行 job：
-
-1. `npm ci` + 构建 core/CLI；
-2. 缓存 `~/.dshq/dsh-cache`（按版本）；
-3. `doctor --real --matrix <version>`；
-4. 报告作为 artifact 上传，并在 Job Summary 里生成表格；
-5. `publish=true` 时把所有报告 `registry publish` 到
-   `DSHQ_REGISTRY_URL` / `DSHQ_REGISTRY_TOKEN` secrets。
-
-## CI 不覆盖什么
-
-- **DSH 桌面宿主层**：GitHub runner 没有 `webServer` 等桌面服务，依赖它们的插件会被标成
-  「环境不满足」，不算插件错误；
-- **逐像素视觉回归**：基线是在 Windows Chrome 上生成的，Linux runner 字体不同，
-  目前只在本地跑 `node scripts/visual-regression.mjs`。
-
-## 本地等价命令
-
-```bash
-npm ci
-npm run build
-npm run typecheck
-npm test
-node packages/cli/dist/index.js doctor --plugin examples/clean-plugin --allow-untested
-```
+| `publish` | 是否把报告发布到 registry（需要 secrets） |

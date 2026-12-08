@@ -24,6 +24,7 @@ export interface DoctorCliOptions {
   scenario?: string
   dshVersion?: string
   sandbox?: boolean
+  accept?: string[]
 }
 
 export async function doctorCommand(options: DoctorCliOptions): Promise<void> {
@@ -52,6 +53,7 @@ export async function doctorCommand(options: DoctorCliOptions): Promise<void> {
       strict: options.strict,
       allowNetwork: options.allowNetwork,
       allowUntested: options.allowUntested,
+      accept: options.accept,
       skipRuntime: options.runtime === false,
       dshVersion: options.dshVersion,
       scenarios,

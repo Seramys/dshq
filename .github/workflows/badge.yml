@@ -1,0 +1,162 @@
+# 给别的仓库用的可复用工作流：跑一次静态检查，把徽章发布到 gh-pages。
+#
+# 徽章不进仓库。提交进仓库的 SVG 只会停在生成那一刻的数字，之后 CI 红十次
+# 它还是原样。这个工作流每次运行都重新渲染，推到 gh-pages，README 引用那一份。
+#
+# 调用方：
+#
+#   name: dshq
+#   on: [push, pull_request]
+#   permissions:
+#     contents: write   # 只有 publish 任务需要
+#   jobs:
+#     quality:
+#       uses: Seramys/dshq/.github/workflows/badge.yml@v1
+#
+# README 里引用：
+#
+#   [![dshq](https://raw.githubusercontent.com/OWNER/REPO/gh-pages/dshq.svg)](https://github.com/OWNER/REPO/actions/workflows/dshq.yml)
+
+name: dshq badge
+
+on:
+  workflow_call:
+    inputs:
+      plugin:
+        description: 插件目录（相对仓库根）
+        type: string
+        default: .
+      fail-on:
+        description: error | warning | broken | never
+        type: string
+        default: broken
+      accept:
+        description: 逗号分隔的临时豁免，形如 rule:target
+        type: string
+        default: ""
+      publish-branch:
+        description: 徽章发布到哪个分支
+        type: string
+        default: gh-pages
+    outputs:
+      score:
+        description: 报告分数
+        value: ${{ jobs.scan.outputs.score }}
+      badge:
+        description: clean | warning | broken
+        value: ${{ jobs.scan.outputs.badge }}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    outputs:
+      score: ${{ steps.report.outputs.score }}
+      badge: ${{ steps.report.outputs.badge }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run the static gate
+        uses: Seramys/dshq@v1
+        with:
+          plugin: ${{ inputs.plugin }}
+          real: "false"
+          allow-untested: "true"
+          accept: ${{ inputs.accept }}
+          report: dshq-report.json
+
+      - name: Read the result
+        id: report
+        shell: bash
+        run: |
+          node -e '
+            const r = require("./dshq-report.json")
+            const out = process.env.GITHUB_OUTPUT
+            require("fs").appendFileSync(out, `score=${r.score}\nbadge=${r.badge}\n`)
+          '
+
+      - name: Decide the exit code
+        shell: bash
+        env:
+          FAIL_ON: ${{ inputs.fail-on }}
+          SCORE: ${{ steps.report.outputs.score }}
+          BADGE: ${{ steps.report.outputs.badge }}
+        run: |
+          set -euo pipefail
+          case "$FAIL_ON" in
+            never) echo "not failing: fail-on=never"; exit 0 ;;
+            error|warning)
+              node -e '
+                const r = require("./dshq-report.json")
+                const level = process.env.FAIL_ON
+                const errors = r.findings.filter((f) => f.severity === "error").length
+                const warns = r.findings.filter((f) => f.severity === "warn").length
+                const fail = level === "error" ? errors > 0 : errors + warns > 0
+                console.log(`dshq ${r.score} ${r.badge}: ${errors} error, ${warns} warn`)
+                process.exit(fail ? 1 : 0)
+              ' ;;
+            broken)
+              node -e '
+                const r = require("./dshq-report.json")
+                console.log(`dshq ${r.score} ${r.badge}`)
+                process.exit(r.badge === "broken" ? 1 : 0)
+              ' ;;
+            *) echo "::error::unknown fail-on: $FAIL_ON"; exit 1 ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dshq-report
+          path: dshq-report.json
+
+      - name: Render the badge
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/badge"
+          node node_modules/@dshq/cli/dist/index.js badge \
+            --report dshq-report.json \
+            --out "$RUNNER_TEMP/badge/dshq.svg"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dshq-badge
+          path: ${{ runner.temp }}/badge/dshq.svg
+
+  publish:
+    needs: scan
+    # 只在默认分支上发布；PR 只跑检查，不写分支。
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dshq-badge
+          path: badge
+
+      - name: Push to ${{ inputs.publish-branch }}
+        env:
+          BRANCH: ${{ inputs.publish-branch }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/gh-pages"
+          mkdir -p "$work"
+          cd "$work"
+          git init -q
+          git checkout -q -b "$BRANCH"
+          cp "$GITHUB_WORKSPACE/badge/dshq.svg" dshq.svg
+          git add dshq.svg
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "chore: update the dshq badge"
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH"

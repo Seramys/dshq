@@ -18,6 +18,9 @@ export interface BuildReportInput {
   findings: Finding[]
   scenarios: ScenarioResult[]
   matrix?: MatrixEntry[]
+  /** 被声明掉的发现，不计分但保留。 */
+  accepted?: Finding[]
+  acceptSource?: string
   options: DoctorOptions
 }
 
@@ -47,6 +50,7 @@ export function buildReport(input: BuildReportInput): Report {
       cwd: process.cwd(),
     },
     isolation: options.isolation ?? 'best-effort',
+    ...(options.isolationBackend ? { isolationBackend: options.isolationBackend } : {}),
     runtime: options.runtime === 'dsh' || options.runtime === 'auto' ? 'dsh' : 'mock',
     score: scored.score,
     badge: scored.badge,
@@ -59,6 +63,8 @@ export function buildReport(input: BuildReportInput): Report {
     scenarios,
     matrix,
     findings,
+    ...(input.accepted?.length ? { accepted: input.accepted } : {}),
+    ...(input.acceptSource ? { acceptSource: input.acceptSource } : {}),
     stats: {
       files: analysis.files.length,
       nodes: stats.nodes,
