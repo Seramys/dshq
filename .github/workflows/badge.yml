@@ -63,6 +63,7 @@ jobs:
           node-version: 22
 
       - name: Run the static gate
+        id: gate
         uses: Seramys/dshq@v1
         with:
           plugin: ${{ inputs.plugin }}
@@ -118,11 +119,14 @@ jobs:
 
       - name: Render the badge
         shell: bash
+        env:
+          # action 把钉住的 CLI 装在自己的临时目录里，并把调用方式作为输出给出来；
+          # 不要假设它装在仓库的 node_modules。
+          DSHQ_CLI: ${{ steps.gate.outputs.cli }}
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/badge"
-          node node_modules/@dshq/cli/dist/index.js badge \
-            --report dshq-report.json \
-            --out "$RUNNER_TEMP/badge/dshq.svg"
+          $DSHQ_CLI badge --report dshq-report.json --out "$RUNNER_TEMP/badge/dshq.svg"
 
       - uses: actions/upload-artifact@v4
         if: always()
