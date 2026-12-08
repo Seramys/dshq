@@ -94,6 +94,11 @@ export interface EffectLedger {
   deactivated: string[]
   errors: string[]
   hmrPassed?: boolean
+  /**
+   * 热重载没有得出确定结论（例如文件变更后 watcher 未在窗口内触发重载）。
+   * 这时既不能说通过，也不能说插件有问题——按“未验证”处理。
+   */
+  hmrInconclusive?: boolean
   /** file = 真实模块文件变更；restart = 同模块 fiber restart 冒烟。 */
   hmrMode?: 'restart' | 'file'
   /** 插件实现了 dshq:state 契约时，热重载前后的业务状态是否一致。 */

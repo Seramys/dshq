@@ -1,6 +1,6 @@
 {
   "name": "@dshq/dsh-plugin",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
@@ -41,9 +41,9 @@
     "react": ">=19"
   },
   "dependencies": {
-    "@dshq/cli": "0.1.6",
-    "@dshq/core": "0.1.6",
-    "@dshq/registry": "0.1.6"
+    "@dshq/cli": "0.1.7",
+    "@dshq/core": "0.1.7",
+    "@dshq/registry": "0.1.7"
   },
   "license": "MIT",
   "engines": {

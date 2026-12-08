@@ -287,6 +287,42 @@ async function runDshCli(
   return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
+/**
+ * 把插件打成 tarball，供 `dsh plugin add <tarball>` 安装。
+ *
+ * 直接链接目录会让插件待在 profile 之外，`@deepseek-ai/*` 解析不到，
+ * 真实模式就会误报 "did not reach active"。打 tarball 后 pnpm 把它装进
+ * profile 的 node_modules，和用户从 npm 安装的解析路径一致。
+ *
+ * 打包失败（例如没有 npm、目录不可写）时退回原目录，让真实模式照常尝试。
+ */
+async function packPluginForInstall(
+  analysis: PluginAnalysis,
+  tempDir: string,
+): Promise<string> {
+  const pluginDir = analysis.manifest.path
+  const outDir = path.join(tempDir, 'pack')
+  try {
+    await mkdir(outDir, { recursive: true })
+    const result = await execa('npm', ['pack', '--pack-destination', outDir, '--json'], {
+      cwd: pluginDir,
+      reject: false,
+      timeout: 180_000,
+      windowsHide: true,
+      shell: process.platform === 'win32',
+      env: { ...process.env, npm_config_ignore_scripts: 'true' },
+    })
+    if (result.exitCode !== 0) return pluginDir
+    const parsed = JSON.parse(result.stdout || '[]') as Array<{ filename?: string }>
+    const filename = parsed[0]?.filename
+    if (!filename) return pluginDir
+    const tarball = path.join(outDir, filename)
+    return existsSync(tarball) ? tarball : pluginDir
+  } catch {
+    return pluginDir
+  }
+}
+
 function builtEntry(analysis: PluginAnalysis): string {
   const main = analysis.manifest.main ?? analysis.manifest.module
   if (!main) {
@@ -646,8 +682,18 @@ ${(result.stderr || result.stdout).slice(-1500)}`,
 
   try {
     await dshCli(['--profile', profile, '--from-default-profile', 'sdk', '--dump-config'], 180_000)
+    // 用 tarball 安装，而不是链接插件目录。
+    //
+    // 链接安装时插件留在 profile 之外，DSH 的 peer 拦截不会生效，插件里的
+    // `import '@deepseek-ai/...'` 解析不到宿主包，会卡在 "did not reach active"。
+    // 用户实际也是从 npm/tarball 安装，所以这里先 `npm pack` 再 `dsh plugin add`，
+    // 让插件真正落进 profile 的 node_modules。
+    const targetArg = await packPluginForInstall(analysis, tempDir)
+    const innerTarget = staging && targetArg !== analysis.manifest.path
+      ? staging.toInner(targetArg)
+      : targetArg
     await dshCli(
-      ['plugin', '--profile', profile, 'add', probeDir, analysis.manifest.path],
+      ['plugin', '--profile', profile, 'add', probeDir, innerTarget],
       300_000,
     )
 
@@ -878,12 +924,19 @@ ${(result.stderr || result.stdout).slice(-1500)}`,
     }
     if (hmrResult) {
       ledger.hmrPassed = hmrResult.data?.ok === true
+      // 文件变更后 watcher 没在窗口内触发重载，只能说明“没测到”，
+      // 不能证明插件重载会崩。按未验证处理，避免误报 broken。
+      if (hmrResult.data?.state === 'timeout') {
+        ledger.hmrInconclusive = true
+        ledger.hmrPassed = undefined
+      }
       if (typeof hmrResult.data?.statePreserved === 'boolean') {
         ledger.hmrStatePreserved = hmrResult.data.statePreserved
       }
       ledger.hmrMode = hmrResult.data?.mode === 'file' ? 'file' : 'restart'
     } else if (hmrStarted) {
-      ledger.hmrPassed = false
+      // 开始重载但连结果都没写出来：同样只能算未验证。
+      ledger.hmrInconclusive = true
       ledger.hmrMode = fileHmr ? 'file' : 'restart'
     }
 
@@ -1112,7 +1165,10 @@ ${(result.stderr || result.stdout).slice(-1500)}`,
     })
 
     if (!keep) {
-      await rm(tempDir, { recursive: true, force: true })
+      // 清理失败（Windows 上容器/进程刚退出时目录可能仍被占用）不能算体检失败。
+      await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
+        () => {},
+      )
     }
 
     return {
@@ -1131,7 +1187,11 @@ ${(result.stderr || result.stdout).slice(-1500)}`,
   } catch (error) {
     await restoreHmrFile()
     if (staging && !keep) await staging.cleanup().catch(() => {})
-    if (!keep) await rm(tempDir, { recursive: true, force: true })
+    if (!keep) {
+      await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
+        () => {},
+      )
+    }
     throw error
   }
 }

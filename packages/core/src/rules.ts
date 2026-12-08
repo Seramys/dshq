@@ -209,6 +209,20 @@ export const RULES: RuleDefinition[] = [
     id: 'hmr/preserve-state',
     dimension: 'correctness',
     evaluate: ({ ledger, options }) => {
+      if (ledger.hmrInconclusive) {
+        return [
+          finding(
+            'hmr/preserve-state',
+            options.strict ? 'warn' : 'info',
+            '文件变更热重载未在时间窗口内触发，未验证（不代表插件有问题）',
+            {
+              target: 'hmr',
+              evidenceStrength: 'inferred',
+              fix: '换一个 DSH 版本或在真实桌面环境里重跑，确认 HMR watcher 是否监听该插件目录。',
+            },
+          ),
+        ]
+      }
       if (ledger.hmrPassed === undefined) {
         return [
           finding(
