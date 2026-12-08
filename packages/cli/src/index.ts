@@ -12,6 +12,7 @@ import {
   registryPublishCommand,
 } from './commands/registry.js'
 import { reportCommand } from './commands/report.js'
+import { sandboxDoctorCommand } from './commands/sandbox.js'
 import { scanCommand } from './commands/scan.js'
 import { testCommand } from './commands/test.js'
 
@@ -49,6 +50,15 @@ program
   .option('--dsh-version <version>', 'label the DSH version in the report')
   .option('--sandbox', 'run the real DSH runtime inside a container (Docker/Podman)')
   .action((options) => void doctorCommand(options))
+
+program
+  .command('sandbox')
+  .description('run the real DSH runtime inside a sandbox (Docker / WSL2)')
+  .command('doctor')
+  .description('detect which sandbox backend is available')
+  .option('--json', 'print JSON')
+  .option('--timeout <ms>', 'timeout')
+  .action((options) => void sandboxDoctorCommand(options))
 
 program
   .command('scan')

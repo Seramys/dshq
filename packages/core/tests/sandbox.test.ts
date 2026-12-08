@@ -41,14 +41,20 @@ describe('buildSandboxArgs', () => {
     expect(online.join(' ')).toContain('--network bridge')
   })
 
-  it('runs the command inside the image last', () => {
+  it('runs the command inside the image through sh -c', () => {
     const args = buildSandboxArgs({
       runtime,
       pluginDir: '/p',
       tempDir: '/t',
       command: ['node', 'bin.js', '--profile', 'x'],
     })
-    expect(args.slice(-5)).toEqual(['node:22-bookworm-slim', 'node', 'bin.js', '--profile', 'x'])
+    // node 镜像的 entrypoint 会跑 npm，必须换成 /bin/sh -c；
+    // 命令内容在最后的脚本参数里。
+    const entry = args.indexOf('--entrypoint')
+    expect(args[entry + 1]).toBe('/bin/sh')
+    expect(args[entry + 2]).toBe('node:22-bookworm-slim')
+    expect(args.at(-2)).toBe('-c')
+    expect(args.at(-1)).toContain('bin.js')
   })
 
   it('describes the runtime for logs and reports', () => {

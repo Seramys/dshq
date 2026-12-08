@@ -511,8 +511,19 @@ Node ≥ 24.9、可用的 `@deepseek-ai/dsh`、以及插件的已构建 JS 入�
 
 ## 安全与限制
 
-- **MVP 是 best-effort 隔离**：临时 workspace、临时 DSH home、默认禁网、资源 / 时间限制、kill 进程树。报告标 `isolation: best-effort`。
-- **不是安全边界**：容器 / Firecracker / gVisor 属于企业阶段；报告会标 `isolation: sandbox`。
+- **默认是 best-effort 隔离**：临时 workspace、临时 DSH home、默认禁网、资源 / 时间限制、kill 进程树。报告标 `isolation: best-effort`。
+- **`--sandbox` 走三层阶梯**（与 Codex / Dev Containers 同思路）：
+
+  | 层 | 条件 | 隔离手段 | 报告 |
+  | --- | --- | --- | --- |
+  | 1 | Docker / Podman daemon 可用 | 容器：只读挂载、`--cap-drop ALL`、断网、CPU/内存/进程限额 | `isolation: sandbox` |
+  | 2 | WSL2 + bubblewrap | VM + 命名空间：只读根、独立 PID/NET | `isolation: sandbox` |
+  | 2b | WSL2，bwrap 装不上 | 退回 util-linux `unshare`（Ubuntu 自带） | `isolation: sandbox` |
+  | 3 | 都没有 | 退回 best-effort，并写一条 `runtime/sandbox` 警告 | `isolation: best-effort` |
+
+- 用 `dshq sandbox doctor` 查看当前机器命中哪一层、以及为什么降级。
+- **沙箱内会装一份 Linux 版 DSH**：宿主的 `dsh.cmd` 在容器 / WSL 里无法执行；Docker 用命名卷缓存（避免 Windows bind mount 的 `rename` EACCES），WSL 用发行版内的缓存目录。
+- **仍然不是 Firecracker 级边界**：同一内核的容器逃逸风险存在；对"跑第三方插件"够用，对"跑恶意代码"需要更强的 microVM。
 - **报告默认不脱敏**路径中的用户名；发布前请检查。
 - **不要在 CI 里对不受信任的 PR 自动执行 `--allow-network`**。
 - 默认 runtime 是 Cordis 形状的 mock；`--real` 会启动真实 DSH 进程。

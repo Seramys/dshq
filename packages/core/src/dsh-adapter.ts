@@ -13,8 +13,20 @@ import type {
   PluginAnalysis,
   ScenarioResult,
 } from './types.js'
-import { detectSandbox, buildSandboxArgs, type SandboxRuntime } from './sandbox.js'
+import {
+  buildSandboxArgs,
+  createStaging,
+  describeSandbox,
+  detectSandbox,
+  ensureSandboxDsh,
+  runInSandbox,
+  type SandboxRuntime,
+  type SandboxStaging,
+} from './sandbox.js'
 import { fileExists, hash, sleep } from './utils.js'
+
+/** 传给 docker/podman CLI 自身（而非容器）的变量，用于关闭路径转换。 */
+const CONTAINER_ENV_VARS = { MSYS_NO_PATHCONV: '1' }
 
 export const DEFAULT_DESKTOP_VERSION = '0.2.2-rc.5'
 export const DEFAULT_DSH_VERSION = DEFAULT_DESKTOP_VERSION
@@ -65,6 +77,10 @@ export interface RealDshResult {
   dshVersion: string
   tempDir: string
   kept: boolean
+  /** --sandbox 但没有任何隔离后端时，这里记录降级原因。 */
+  sandboxFallback?: string
+  /** 实际生效的隔离方式描述（例如 docker · node:22 · 只读挂载）。 */
+  sandboxDescription?: string
 }
 
 let node24Cache: string | undefined
@@ -468,17 +484,23 @@ export async function runRealDsh(
   )
   const command = await ensureDshCommand(options)
 
-  // --sandbox：在容器里跑真实 DSH。没有容器运行时就直接失败，不静默降级。
+  // --sandbox：阶梯式隔离。有 Docker 用容器，没有就 WSL2，
+  // 两者都没有时退回默认的尽力隔离（并记录在报告里）。
   let sandbox: SandboxRuntime | undefined
+  let sandboxFallback: string | undefined
   if (options.isolation === 'sandbox') {
     const availability = await detectSandbox({ timeoutMs: 20_000 })
-    if (!availability.available || !availability.backend) {
-      throw new Error(availability.reason ?? '容器运行时不可用')
-    }
-    sandbox = {
-      backend: availability.backend,
-      image: availability.image ?? 'node:22-bookworm-slim',
-      workdir: '/work',
+    if (availability.available && availability.backend) {
+      sandbox = {
+        backend: availability.backend,
+        image: availability.image ?? 'node:22-bookworm-slim',
+        workdir: '/work',
+        distro: availability.distro,
+        wslMode: availability.wslMode,
+      }
+    } else {
+      // 不静默降级：退回尽力隔离，但把原因带进报告。
+      sandboxFallback = availability.reason ?? '没有可用的隔离后端'
     }
   }
   const timeoutMs = options.timeoutMs ?? 60_000
@@ -508,7 +530,23 @@ export async function runRealDsh(
   )
   await writeFile(eventFile, '', 'utf8')
 
-  const baseEnv = { ...process.env, DSH_HOME: home }
+  // 沙箱内所有路径都挂在 job 目录下；WSL 用 tar 搬运，Docker 用 bind mount。
+  let staging: SandboxStaging | undefined
+  let innerHome = home
+  let innerEventFile = eventFile
+  let innerPatchFile = patchFile
+  let innerProbeDir = probeDir
+  if (sandbox) {
+    staging = createStaging(sandbox, tempDir)
+    // WSL 的 job 目录是 /tmp/dshq-job-xxx，Docker 是 /work；以 staging 为准。
+    sandbox = { ...sandbox, workdir: staging.workdir }
+    innerHome = staging.toInner(home)
+    innerEventFile = staging.toInner(eventFile)
+    innerPatchFile = staging.toInner(patchFile)
+    innerProbeDir = staging.toInner(probeDir)
+  }
+
+  const baseEnv = { ...process.env, DSH_HOME: innerHome }
   let hmrFile: string | undefined
   let hmrOriginal: { content: string; atime: Date; mtime: Date } | undefined
 
@@ -524,16 +562,93 @@ export async function runRealDsh(
     }
   }
 
+  // 沙箱内的 DSH 与宿主分开：bin.js 用沙箱内路径，profile 也在沙箱内创建。
+  let sandboxDshBin: string | undefined
+  let sandboxVolumes: string[] | undefined
+  if (sandbox) {
+    const runtime = await ensureSandboxDsh({
+      runtime: sandbox,
+      version: command.version,
+      hostCacheDir: path.join(
+        options.dshCacheDir ??
+          process.env.DSHQ_DSH_CACHE ??
+          path.join(os.homedir(), '.dshq', 'dsh-cache'),
+        'sandbox-linux',
+      ),
+      log: () => {},
+    })
+    sandboxDshBin = runtime.binPath
+    // Docker 用命名卷挂 DSH 运行时；WSL 直接读发行版内的缓存。
+    sandboxVolumes = runtime.volume ? [runtime.volume] : undefined
+  }
+
+  /** 在沙箱或宿主上跑一次 DSH CLI。 */
+  const dshCli = async (args: string[], timeout: number): Promise<void> => {
+    // 沙箱内每次调用前重新同步：patch 文件、probe 都可能在上一次调用后才写入。
+    if (staging) await staging.prepare()
+    if (!sandbox || !sandboxDshBin) {
+      await runDshCli(command, args, { cwd: tempDir, env: baseEnv, timeoutMs: timeout })
+      return
+    }
+    if (staging) {
+      // pnpm 会读取 cwd 的 .npmrc；写在 job 目录里比环境变量更可靠。
+      await writeFile(
+        path.join(tempDir, '.npmrc'),
+        'ignore-workspace-root-check=true\nmanage-package-manager-versions=false\n',
+        'utf8',
+      ).catch(() => {})
+    }
+    // DSH 的 profile 会生成 pnpm-workspace.yaml（packages: [.]）；
+    // 它会让 pnpm 把 link 依赖改写成 workspace 相对路径，导致
+    // 插件装不上（Cannot find package）。执行前删掉。
+    if (staging && args[0] === 'plugin' && args.includes('add')) {
+      const profileDir = path.join(home, 'profiles', profile)
+      await rm(path.join(profileDir, 'pnpm-workspace.yaml'), { force: true }).catch(() => {})
+    }
+    const inner = args.map((arg) => {
+      if (arg === probeDir) return innerProbeDir
+      if (arg === analysis.manifest.path) {
+        // Docker 把插件目录单独挂到 /plugin；WSL 在 job 目录里。
+        return staging ? staging.toInner(arg) : arg
+      }
+      if (arg === patchFile) return innerPatchFile
+      return arg
+    })
+    const result = await runInSandbox({
+      runtime: sandbox,
+      tempDir,
+      pluginDir: analysis.manifest.path,
+      command: ['node', sandboxDshBin, ...inner],
+      network: true,
+      timeoutMs: timeout,
+      volumes: sandboxVolumes,
+      // DSH 默认找 ~/.dsh；沙箱里没有这个家目录，必须显式指定。
+      // pnpm 在 /work 会误判成 workspace root，用 .npmrc 关掉这个检查。
+      env: {
+        DSH_HOME: innerHome,
+        HOME: innerHome,
+        npm_config_cache: `${innerHome}/.npm`,
+        // pnpm 读 userconfig；写在卷里的 .npmrc 关掉 workspace-root 检查。
+        NPM_CONFIG_USERCONFIG: sandbox?.backend === 'wsl'
+          ? `/home/${process.env.USER || 'edy'}/.dshq/dsh-linux-cache/.npmrc`
+          : '/dsh-config/.npmrc',
+        npm_config_ignore_workspace_root_check: 'true',
+        npm_config_manage_package_manager_versions: 'false',
+      },
+    })
+    if (result.exitCode !== 0) {
+      throw new Error(
+        `dsh ${args.join(' ')} failed in sandbox (${result.exitCode}):
+${(result.stderr || result.stdout).slice(-1500)}`,
+      )
+    }
+  }
+
   try {
-    await runDshCli(
-      command,
-      ['--profile', profile, '--from-default-profile', 'sdk', '--dump-config'],
-      { cwd: tempDir, env: baseEnv, timeoutMs: 180_000 },
-    )
-    await runDshCli(
-      command,
+    await dshCli(['--profile', profile, '--from-default-profile', 'sdk', '--dump-config'], 180_000)
+    await dshCli(
       ['plugin', '--profile', profile, 'add', probeDir, analysis.manifest.path],
-      { cwd: tempDir, env: baseEnv, timeoutMs: 300_000 },
+      300_000,
     )
 
     const hmrEnabled = options.hmr !== false
@@ -581,13 +696,31 @@ export async function runRealDsh(
     ].join('\n')
     await writeFile(patchFile, patch, 'utf8')
 
-    await runDshCli(
-      command,
-      ['--profile', profile, '--patch', patchFile, '--dump-config'],
-      { cwd: tempDir, env: baseEnv, timeoutMs: 120_000 },
-    )
+    await dshCli(['--profile', profile, '--patch', innerPatchFile, '--dump-config'], 120_000)
 
-    // 容器模式：把 DSH 启动命令放进容器，插件目录只读挂载，临时 home 可写。
+    const childEnv = {
+      ...baseEnv,
+      DSHQ_EVENT_LOG: innerEventFile,
+      DSHQ_TARGET_PLUGIN: [
+        analysis.pluginName,
+        analysis.manifest.name,
+        analysis.manifest.name.split('/').pop(),
+      ]
+        .filter(Boolean)
+        .join('|'),
+      DSHQ_HMR: hmrEnabled ? '1' : '0',
+      DSHQ_HMR_MODE: fileHmr ? 'file' : 'restart',
+      DSHQ_HMR_FILE: hmrFile ? (staging ? staging.toInner(hmrFile) : hmrFile) : '',
+      DSHQ_SCENARIOS: '1',
+      ...(scenarioEvents.length
+        ? { DSHQ_SCENARIO_EVENTS: JSON.stringify(scenarioEvents) }
+        : {}),
+      ...(scenarioSpec.length
+        ? { DSHQ_SCENARIO_SPEC: JSON.stringify(scenarioSpec) }
+        : scenarioToolCalls.length
+          ? { DSHQ_SCENARIO_TOOLS: JSON.stringify(scenarioToolCalls) }
+          : {}),
+    }
     const childArgs = sandbox
       ? buildSandboxArgs({
           runtime: sandbox,
@@ -595,44 +728,27 @@ export async function runRealDsh(
           tempDir,
           command: [
             'node',
-            ...command.args,
+            sandboxDshBin!,
             '--profile',
             profile,
             '--patch',
-            patchFile,
+            innerPatchFile,
           ],
           network: options.allowNetwork === true,
+          volumes: sandboxVolumes,
+          env: childEnv as Record<string, string>,
         })
       : [...command.args, '--profile', profile, '--patch', patchFile]
     const childCommand = sandbox ? sandbox.backend : command.command
+    // 沙箱模式下探针的环境变量必须在 buildSandboxArgs 里以 -e 传入；
+    // execa 的 env 只影响 docker CLI 自身，不会进入容器。
     const child: ResultPromise = execa(
       childCommand,
       childArgs,
       {
         cwd: tempDir,
-        env: {
-          ...baseEnv,
-          DSHQ_EVENT_LOG: eventFile,
-          DSHQ_TARGET_PLUGIN: [
-            analysis.pluginName,
-            analysis.manifest.name,
-            analysis.manifest.name.split('/').pop(),
-          ]
-            .filter(Boolean)
-            .join('|'),
-          DSHQ_HMR: hmrEnabled ? '1' : '0',
-          DSHQ_HMR_MODE: fileHmr ? 'file' : 'restart',
-          DSHQ_HMR_FILE: hmrFile ?? '',
-          DSHQ_SCENARIOS: '1',
-          ...(scenarioEvents.length
-            ? { DSHQ_SCENARIO_EVENTS: JSON.stringify(scenarioEvents) }
-            : {}),
-          ...(scenarioSpec.length
-            ? { DSHQ_SCENARIO_SPEC: JSON.stringify(scenarioSpec) }
-            : scenarioToolCalls.length
-              ? { DSHQ_SCENARIO_TOOLS: JSON.stringify(scenarioToolCalls) }
-              : {}),
-        },
+        // 沙箱里用 -e 传参（见 buildSandboxArgs）；非沙箱才靠进程 env。
+        env: sandbox ? { ...process.env, ...CONTAINER_ENV_VARS } : childEnv,
         stdio: ['pipe', 'pipe', 'pipe'],
         reject: false,
         windowsHide: true,
@@ -653,8 +769,16 @@ export async function runRealDsh(
     child.stderr?.on('data', (chunk) => {
       stderr += chunk.toString()
     })
-    const exitPromise = child.then(() => {
+    const exitPromise = child.then(async () => {
       exited = true
+      // 沙箱内产生的事件日志/报告需要先同步回宿主，后面的解析才能读到。
+      if (staging) {
+        try {
+          await staging.collect()
+        } catch {
+          // 收集失败时按空结果处理，不掩盖主流程错误
+        }
+      }
     })
 
     const deadline = Date.now() + timeoutMs
@@ -744,6 +868,7 @@ export async function runRealDsh(
     if (!exited) await killTree(child.pid)
     await Promise.race([exitPromise, sleep(5000)])
     await restoreHmrFile()
+    if (staging && !keep) await staging.cleanup().catch(() => {})
 
     const events = await readEvents(eventFile)
     const ledger = buildRealLedger(events, targetName, killAt, stderr)
@@ -1000,9 +1125,12 @@ export async function runRealDsh(
       dshVersion: command.version,
       tempDir,
       kept: keep,
+      ...(sandboxFallback ? { sandboxFallback } : {}),
+      ...(sandbox ? { sandboxDescription: describeSandbox(sandbox) } : {}),
     }
   } catch (error) {
     await restoreHmrFile()
+    if (staging && !keep) await staging.cleanup().catch(() => {})
     if (!keep) await rm(tempDir, { recursive: true, force: true })
     throw error
   }

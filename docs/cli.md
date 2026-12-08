@@ -278,3 +278,36 @@ warn  effects/no-leak-on-unload  可能的泄漏点：listener:src/index.ts:27
 
 <a id="panel-details"></a>
 
+
+---
+
+## 沙箱：`dshq sandbox doctor`
+
+`--sandbox` 走三层阶梯，`sandbox doctor` 会打印每一层的检测结果：
+
+```bash
+dshq sandbox doctor
+dshq sandbox doctor --json
+```
+
+| 层 | 条件 | 隔离手段 |
+| --- | --- | --- |
+| 1 | Docker / Podman daemon 可用 | 容器：只读挂载、`--cap-drop ALL`、`--network none`、CPU/内存/PID 限额、非 root |
+| 2 | WSL2 + bubblewrap | VM + 命名空间：只读根、独立 PID/NET、默认断网 |
+| 2b | WSL2，bwrap 装不上 | 退回 `unshare -Urmpf`（Ubuntu 自带，无需 root） |
+| 3 | 都没有 | 退回 best-effort，报告里写一条 `runtime/sandbox` 警告 |
+
+指定后端：
+
+```bash
+DSHQ_SANDBOX_BACKEND=wsl    dshq doctor --plugin ./my-plugin --real --sandbox
+DSHQ_SANDBOX_BACKEND=docker dshq doctor --plugin ./my-plugin --real --sandbox
+```
+
+沙箱内会装一份 Linux 版 DSH（宿主上的 `dsh.cmd` 在容器里不可执行）：
+
+- Docker：装进命名卷 `dshq-sandbox-runtime`（可用 `DSHQ_SANDBOX_VOLUME` 改名）；
+- WSL：装进 `~/.dshq/dsh-linux-cache`。
+
+路径处理参考 Dev Containers：**只挂一个 job 目录**，沙箱内所有路径都在它下面，
+不再逐个翻译绝对路径。WSL 用 tar 搬运，Docker 用 bind mount / 命名卷。

@@ -186,7 +186,14 @@ export function apply(ctx) {
     }
     const finalEffects = collectEffectLabels()
 
-    const tools = ctx.tools ?? ctx.get?.('tools')
+    // ctx.get 在 inactive 上下文会抛「cannot get required service」；
+    // 探针不能因此让宿主崩溃。
+    let tools
+    try {
+      tools = ctx.tools ?? ctx.get?.('tools')
+    } catch {
+      tools = undefined
+    }
     for (const call of scenarioTools) {
       try {
         const definition = tools?.get?.(call.name)
@@ -223,7 +230,14 @@ export function apply(ctx) {
     if (process.env.DSHQ_SCENARIOS !== '1' || !scenarioSpec.length) return
     if (explicitRan) return
     explicitRan = true
-    const tools = ctx.tools ?? ctx.get?.('tools')
+    // ctx.get 在 inactive 上下文会抛「cannot get required service」；
+    // 探针不能因此让宿主崩溃。
+    let tools
+    try {
+      tools = ctx.tools ?? ctx.get?.('tools')
+    } catch {
+      tools = undefined
+    }
     for (const scenario of scenarioSpec) {
       const startedAt = Date.now()
       const steps = []

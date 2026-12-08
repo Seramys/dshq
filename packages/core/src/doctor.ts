@@ -173,6 +173,17 @@ export async function doctor(options: DoctorOptions): Promise<DoctorResult> {
   if (options.runtime === 'dsh' || options.runtime === 'auto') {
     try {
       const result = await runRealDsh(analysis, options)
+      if (result.sandboxFallback) {
+        // --sandbox 但没有任何隔离后端：退回尽力隔离，但必须让用户看见。
+        findings.push({
+          ruleId: 'runtime/sandbox',
+          severity: 'warn',
+          evidenceStrength: 'observed',
+          message: `--sandbox 已降级为尽力隔离：${result.sandboxFallback}`,
+          target: 'runtime',
+          fix: '启动 Docker Desktop，或在 WSL 里安装 bubblewrap / 确认 Node 24。',
+        })
+      }
       // 缺少宿主服务导致没激活：这不是插件的错误，从 ledger.errors 里移出，
       // 只保留一条说明，避免被“卸载出错/加载失败”规则重复计分。
       const hostServiceErrors = result.ledger.errors.filter((message) =>
