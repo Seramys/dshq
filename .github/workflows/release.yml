@@ -136,14 +136,28 @@ jobs:
             echo "skipped: @dshq/dsh-plugin@${VERSION} was already published before this run"
             exit 0
           fi
-          for i in $(seq 1 12); do
-            PATCH=$(npm view "@dshq/dsh-plugin@${VERSION}" dsh.bundle.patch               --registry=https://registry.npmjs.org/ 2>/dev/null || true)
-            if [ -n "$PATCH" ]; then
-              echo "dsh.bundle.patch = $PATCH"
-              exit 0
+          # 直接检查 npm 上的 tarball 本身，而不是依赖 registry 的版本元数据。
+          # npm 复制版本元数据比 tarball 慢很多（0.1.2 曾慢近一小时），只看元数据
+          # 会把已经发布成功的版本误判成失败。
+          PATCH=$(node -p "require('./packages/dsh-plugin/package.json').dsh?.bundle?.patch ?? ''")
+          if [ -z "$PATCH" ]; then
+            echo "::error::packages/dsh-plugin/package.json has no dsh.bundle.patch"
+            exit 1
+          fi
+          RELATIVE="${PATCH#./}"
+          for i in $(seq 1 18); do
+            TARBALL="https://registry.npmjs.org/@dshq/dsh-plugin/-/dsh-plugin-${VERSION}.tgz"
+            if curl -fsSL --retry 3 --retry-delay 5 "$TARBALL" -o /tmp/dshq-plugin.tgz 2>/dev/null; then
+              if tar -tzf /tmp/dshq-plugin.tgz | grep -qx "package/${RELATIVE}"; then
+                echo "tarball contains ${RELATIVE}; @dshq/dsh-plugin@${VERSION} is activatable"
+                exit 0
+              fi
+              echo "::error::tarball for @dshq/dsh-plugin@${VERSION} does not contain ${RELATIVE}"
+              tar -tzf /tmp/dshq-plugin.tgz
+              exit 1
             fi
-            echo "waiting for dsh.bundle on @dshq/dsh-plugin@${VERSION} ..."
+            echo "waiting for the @dshq/dsh-plugin@${VERSION} tarball ..."
             sleep 10
           done
-          echo "::error::@dshq/dsh-plugin@${VERSION} has no dsh.bundle — DSH would install it as a plain dependency"
+          echo "::error::could not download the @dshq/dsh-plugin@${VERSION} tarball after 3 minutes"
           exit 1
