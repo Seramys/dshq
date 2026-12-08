@@ -288,6 +288,33 @@ async function runDshCli(
 }
 
 /**
+ * 把插件从 profile 的 `dsh.profile.bundles` 里移除，只保留 patch 的显式 insert。
+ *
+ * `dsh plugin add` 对声明了 `dsh.bundle` 的包会自动追加一条 bundle，导致插件
+ * 在组合配置里出现两次；重复加载会让 HMR 重启失败。包本身仍留在
+ * `node_modules`，所以 patch 里的 `name` 依然能解析。
+ */
+async function removeBundleFromProfile(
+  home: string,
+  profile: string,
+  packageName: string,
+): Promise<void> {
+  const manifestPath = path.join(home, 'profiles', profile, 'package.json')
+  try {
+    const raw = await readFile(manifestPath, 'utf8')
+    const manifest = JSON.parse(raw) as {
+      dsh?: { profile?: { bundles?: string[] } }
+    }
+    const bundles = manifest.dsh?.profile?.bundles
+    if (!Array.isArray(bundles) || !bundles.includes(packageName)) return
+    manifest.dsh!.profile!.bundles = bundles.filter((name) => name !== packageName)
+    await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+  } catch {
+    // profile 清单不可读或格式不同：交给 DSH 自己处理，不阻断体检。
+  }
+}
+
+/**
  * 把插件打成 tarball，供 `dsh plugin add <tarball>` 安装。
  *
  * 直接链接目录会让插件待在 profile 之外，`@deepseek-ai/*` 解析不到，
@@ -601,6 +628,7 @@ export async function runRealDsh(
   // 沙箱内的 DSH 与宿主分开：bin.js 用沙箱内路径，profile 也在沙箱内创建。
   let sandboxDshBin: string | undefined
   let sandboxVolumes: string[] | undefined
+  let sandboxCertsVolume: string | undefined
   if (sandbox) {
     const runtime = await ensureSandboxDsh({
       runtime: sandbox,
@@ -616,6 +644,8 @@ export async function runRealDsh(
     sandboxDshBin = runtime.binPath
     // Docker 用命名卷挂 DSH 运行时；WSL 直接读发行版内的缓存。
     sandboxVolumes = runtime.volume ? [runtime.volume] : undefined
+    // slim 镜像缺 CA 证书，用单独的证书卷补到 /etc/ssl/certs。
+    sandboxCertsVolume = runtime.certsVolume
   }
 
   /** 在沙箱或宿主上跑一次 DSH CLI。 */
@@ -658,6 +688,7 @@ export async function runRealDsh(
       network: true,
       timeoutMs: timeout,
       volumes: sandboxVolumes,
+      certsVolume: sandboxCertsVolume,
       // DSH 默认找 ~/.dsh；沙箱里没有这个家目录，必须显式指定。
       // pnpm 在 /work 会误判成 workspace root，用 .npmrc 关掉这个检查。
       env: {
@@ -696,6 +727,12 @@ ${(result.stderr || result.stdout).slice(-1500)}`,
       ['plugin', '--profile', profile, 'add', probeDir, innerTarget],
       300_000,
     )
+    // `dsh plugin add` 会把声明了 dsh.bundle 的包写进 dsh.profile.bundles，
+    // 而下面的 patch 又 insert 一次同名插件 —— 同一个插件会被加载两遍，
+    // 第二份创建 effect 时第一份的 context 已失效（HMR 重启必然报
+    // "cannot create effect on inactive context"）。从 bundles 里移除，
+    // 只保留 patch 里的显式 insert。
+    await removeBundleFromProfile(home, profile, analysis.manifest.name)
 
     const hmrEnabled = options.hmr !== false
     const main = analysis.manifest.main ?? analysis.manifest.module
@@ -782,6 +819,7 @@ ${(result.stderr || result.stdout).slice(-1500)}`,
           ],
           network: options.allowNetwork === true,
           volumes: sandboxVolumes,
+      certsVolume: sandboxCertsVolume,
           env: childEnv as Record<string, string>,
         })
       : [...command.args, '--profile', profile, '--patch', patchFile]

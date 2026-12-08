@@ -47,6 +47,13 @@ export interface SandboxAvailability {
 }
 
 // DSH 要求 Node >= 24.9，镜像必须匹配，否则 node 直接报错。
+/**
+ * 沙箱镜像。
+ *
+ * 用 `-slim`：完整镜像体积大，而且在受限网络里常常拉不下来（拉失败会让
+ * dshq 静默降级到 WSL，结果和预期完全不同）。slim 缺的 CA 证书由
+ * `ensureSandboxCerts` 从 Node 自带的 CA 包里补进运行时卷，不需要换镜像。
+ */
 export const DEFAULT_SANDBOX_IMAGE = 'node:24-bookworm-slim'
 export const DEFAULT_WSL_DISTRO = 'Ubuntu-24.04'
 
@@ -300,6 +307,8 @@ export function buildSandboxArgs(options: {
   env?: Record<string, string>
   /** Docker 命名卷：[卷名, 沙箱内路径]。 */
   volumes?: string[]
+  /** 装着 CA 证书的命名卷，只读挂到 /etc/ssl/certs。 */
+  certsVolume?: string
 }): string[] {
   const { runtime, pluginDir, tempDir, command } = options
 
@@ -454,6 +463,11 @@ export function buildSandboxArgs(options: {
   for (const volume of options.volumes ?? []) {
     args.push('-v', `${volume}:/dsh-runtime:ro`)
   }
+  // slim 镜像不带 CA 证书；把证书卷只读挂到 /etc/ssl/certs，
+  // 否则读它的插件会被误判成加载失败。
+  if (options.certsVolume) {
+    args.push('-v', `${options.certsVolume}:/etc/ssl/certs:ro`)
+  }
   // 把卷里的 .npmrc 作为 userconfig 显式挂进 /root 之外的可读位置。
   if (options.volumes?.length) {
     args.push('-v', `${options.volumes[0]}:/dsh-config:ro`)
@@ -594,6 +608,12 @@ export interface SandboxDshRuntime {
   note?: string
   /** Docker 命名卷（比 bind mount 稳定）。 */
   volume?: string
+  /**
+   * 装着 CA 证书的独立命名卷，运行时只读挂到 `/etc/ssl/certs`。
+   * slim 镜像不带证书；用独立卷而不是 `volume/certs` 子路径，因为
+   * Docker 不接受「卷名/子路径」这种挂载写法。
+   */
+  certsVolume?: string
 }
 
 export async function ensureSandboxDsh(options: {
@@ -624,12 +644,25 @@ export async function ensureSandboxDsh(options: {
       })
 
     await docker(['volume', 'create', volume], 60_000)
+    // node:*-slim 不带 CA 证书，插件或 DSH 里任何读 /etc/ssl/certs 的代码都会
+    // 报 "Cannot open directory /etc/ssl/certs"，被误判成加载失败。
+    // 用一个独立的命名卷装证书，运行时只读挂到 /etc/ssl/certs。
+    const certsVolume = `${volume}-certs`
+    await docker(['volume', 'create', certsVolume], 60_000)
+    const certScript = [
+      `node -e "const fs=require('fs');const c=require('tls').getCACertificates('default');fs.writeFileSync('/certs/ca-certificates.crt',c.map(x=>x.trim()).join('\\\\n')+'\\\\n')"`,
+      `test -s /certs/ca-certificates.crt`,
+    ].join(' && ')
+    await docker(
+      ['run', '--rm', '-v', `${certsVolume}:/certs:rw`, '--entrypoint', 'sh', runtime.image, '-c', certScript],
+      60_000,
+    )
     const check = await docker(
       ['run', '--rm', '-v', `${volume}:${inner}:ro`, runtime.image, 'test', '-f', bin],
       60_000,
     )
     if (check.exitCode === 0) {
-      return { binPath: bin, nodeCommand: 'node', installed: false, volume }
+      return { binPath: bin, nodeCommand: 'node', installed: false, volume, certsVolume }
     }
     log(`installing ${pkg} + pnpm into docker volume ${volume} ...`)
     // 必须一次装完：分开装 pnpm 会把同一卷里的 DSH 清掉（npm 按 package.json 裁剪）。
@@ -662,7 +695,7 @@ export async function ensureSandboxDsh(options: {
         `sandbox: 无法在 ${runtime.backend} 内安装 ${pkg} + pnpm（需要网络）：${(install.stderr ?? '').slice(-600)}`,
       )
     }
-    return { binPath: bin, nodeCommand: 'node', installed: true, volume }
+    return { binPath: bin, nodeCommand: 'node', installed: true, volume, certsVolume }
   }
 
   // WSL：装在发行版自己的缓存目录里，之后以只读根运行。
@@ -719,6 +752,7 @@ export async function runInSandbox(options: {
   mounts?: Array<[string, string]>
   env?: Record<string, string>
   volumes?: string[]
+  certsVolume?: string
 }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const args = buildSandboxArgs({
     runtime: options.runtime,
@@ -729,6 +763,7 @@ export async function runInSandbox(options: {
     mounts: options.mounts,
     env: options.env,
     volumes: options.volumes,
+    certsVolume: options.certsVolume,
   })
   const result = await execa(options.runtime.backend, args, {
     reject: false,
