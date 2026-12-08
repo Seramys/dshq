@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createJiti } from 'jiti'
 import type {
   EffectKind,
@@ -9,6 +10,7 @@ import type {
   EffectRecord,
   PluginAnalysis,
 } from './types.js'
+import { DSH_SERVICES } from './dsh-services.js'
 import { hash } from './utils.js'
 
 export interface SimulationResult {
@@ -92,6 +94,43 @@ function buildHostAliases(roots: string[]): Record<string, string> {
   return aliases
 }
 
+/**
+ * jiti 的 `alias` 只覆盖它自己转译的静态 import；插件里的动态 `import()`
+ * 会走 Node 原生解析，仍然找不到宿主包。用 `module.registerHooks`（Node 22.15+）
+ * 在模拟期间把 `@deepseek-ai/*` 指到宿主安装里的真实文件，结束后注销。
+ */
+function registerHostHooks(aliases: Record<string, string>): { deregister: () => void } | undefined {
+  if (!Object.keys(aliases).length || typeof registerHooks !== 'function') return undefined
+  try {
+    return registerHooks({
+      resolve(specifier, context, nextResolve) {
+        const direct = aliases[specifier]
+        if (direct) {
+          return { url: pathToFileURL(direct).href, shortCircuit: true }
+        }
+        const slash = specifier.indexOf('/')
+        if (specifier.startsWith('@')) {
+          const second = specifier.indexOf('/', slash + 1)
+          if (second > 0) {
+            const pack = specifier.slice(0, second)
+            const entry = aliases[pack]
+            if (entry) {
+              const rest = specifier.slice(second + 1)
+              return {
+                url: pathToFileURL(path.join(path.dirname(entry), rest)).href,
+                shortCircuit: true,
+              }
+            }
+          }
+        }
+        return nextResolve(specifier, context)
+      },
+    })
+  } catch {
+    return undefined
+  }
+}
+
 /** 只有这些注册项重复才是错误；事件/config/子插件允许多份。 */
 const DUPLICATE_KINDS: ReadonlySet<EffectKind> = new Set(['tool', 'service', 'command', 'ui'])
 
@@ -108,6 +147,7 @@ class MockContext {
   private seq = 0
   private registrations: Registration[] = []
   private live = new Map<string, Set<string>>()
+  private stubs = new Set<string>()
   private records: EffectRecord[] = []
   private loadOrder: string[] = []
   private unloadOrder: string[] = []
@@ -180,14 +220,44 @@ class MockContext {
     return this.add('service', name, () => {})
   }
 
+  /**
+   * 宿主服务（`web`、`settings` 等）由 DSH 提供，插件会直接 `ctx.web.xxx()`。
+   * mock 运行时不实现它们，但也不能返回 undefined——否则正常插件会在加载期
+   * 崩掉，被误判成 broken。这里返回一个宽松的桩：任意属性都是可调用的 no-op。
+   * 用到的桩会记进 ledger.stubs，由 `runtime/stub-services` 规则如实提示。
+   */
+  private hostStub(name: string): unknown {
+    this.stubs.add(name)
+    const fn = function () {} as unknown as Record<PropertyKey, unknown>
+    const stub: Record<PropertyKey, unknown> = new Proxy(fn, {
+      get: (target, prop) => {
+        if (prop === 'then') return undefined
+        if (prop === Symbol.toPrimitive || prop === 'toString' || prop === 'valueOf') {
+          return () => `[dshq host stub: ${name}]`
+        }
+        if (prop in target) return Reflect.get(target, prop)
+        return stub
+      },
+      apply: () => stub,
+      construct: () => stub,
+    })
+    return stub
+  }
+
   /** Read a service the way Cordis exposes it; unknown names read as undefined. */
   get(name: string): unknown {
     if (this.live.has(this.key('service', name))) return { name }
+    if (DSH_SERVICES.has(name)) return this.hostStub(name)
     return undefined
   }
 
   has(name: string): boolean {
-    return this.live.has(this.key('service', name))
+    if (this.live.has(this.key('service', name))) return true
+    if (DSH_SERVICES.has(name)) {
+      this.stubs.add(name)
+      return true
+    }
+    return false
   }
 
   access(_name: string): unknown {
@@ -285,6 +355,21 @@ class MockContext {
     return out
   }
 
+  /** 插件通过属性访问服务（`ctx.web`、`ctx.settings`），这里把宿主服务接上桩。 */
+  facade(): this {
+    return new Proxy(this, {
+      get: (target, prop, receiver) => {
+        if (prop in target) return Reflect.get(target, prop, receiver)
+        if (typeof prop === 'string' && DSH_SERVICES.has(prop)) return target.hostStub(prop)
+        return undefined
+      },
+      has: (target, prop) => {
+        if (prop in target) return true
+        return typeof prop === 'string' && DSH_SERVICES.has(prop)
+      },
+    })
+  }
+
   ledger(loadTimeMs: number, unloadTimeMs: number): EffectLedger {
     return {
       records: this.records,
@@ -296,6 +381,7 @@ class MockContext {
       activated: this.activated,
       deactivated: this.deactivated,
       errors: this.errors,
+      ...(this.stubs.size ? { stubs: [...this.stubs].sort() } : {}),
     }
   }
 }
@@ -329,27 +415,32 @@ export async function simulatePlugin(
 
   try {
     const aliases = buildHostAliases(hostRoots())
+    const hooks = registerHostHooks(aliases)
     const jiti = createJiti(import.meta.url, {
       interopDefault: true,
       moduleCache: false,
       fsCache: false,
       ...(Object.keys(aliases).length ? { alias: aliases } : {}),
     })
-    const mod = (await jiti.import(analysis.entry)) as Record<string, unknown>
-    const apply =
-      typeof mod.apply === 'function'
-        ? mod.apply
-        : typeof (mod.default as Record<string, unknown> | undefined)?.apply === 'function'
-          ? ((mod.default as Record<string, unknown>).apply as (...args: unknown[]) => unknown)
-          : typeof mod.default === 'function'
-            ? (mod.default as (...args: unknown[]) => unknown)
-            : undefined
+    try {
+      const mod = (await jiti.import(analysis.entry)) as Record<string, unknown>
+      const apply =
+        typeof mod.apply === 'function'
+          ? mod.apply
+          : typeof (mod.default as Record<string, unknown> | undefined)?.apply === 'function'
+            ? ((mod.default as Record<string, unknown>).apply as (...args: unknown[]) => unknown)
+            : typeof mod.default === 'function'
+              ? (mod.default as (...args: unknown[]) => unknown)
+              : undefined
 
-    if (!apply) {
-      error = 'module does not export apply()'
-    } else {
-      await apply(ctx, options.config)
-      applied = true
+      if (!apply) {
+        error = 'module does not export apply()'
+      } else {
+        await apply(ctx.facade(), options.config)
+        applied = true
+      }
+    } finally {
+      hooks?.deregister()
     }
   } catch (err) {
     error = err instanceof Error ? err.message : String(err)

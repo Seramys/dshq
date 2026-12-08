@@ -38,4 +38,11 @@ describe('doctor', () => {
     expect(result.findings.some((item) => item.ruleId === 'graph/missing-service')).toBe(false)
     expect(result.report.badge).toBe('clean')
   })
+
+  it('stubs host services instead of crashing on ctx.web', async () => {
+    const result = await doctor({ pluginDir: example('host-service-plugin'), allowUntested: true })
+    expect(result.findings.some((item) => item.ruleId === 'runtime/load')).toBe(false)
+    expect(result.findings.some((item) => item.ruleId === 'hmr/preserve-state' && item.severity === 'error')).toBe(false)
+    expect(result.report.badge).toBe('clean')
+  })
 })
