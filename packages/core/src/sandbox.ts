@@ -292,6 +292,18 @@ export async function detectSandbox(options: {
 }
 
 /** 构造一次隔离运行的参数；供真实 DSH 适配器在 --sandbox 时使用。 */
+/**
+ * Windows 的 `C:\a\b` 转成 `C:/a/b`。
+ *
+ * docker 走 execa 直接 spawn（不经过 shell），反斜杠路径不会被 Git Bash 那种
+ * 转换修好，dockerd 会报 `The system cannot find the file specified`，
+ * 容器起不来、一个事件都写不出来。手动在 Git Bash 里跑同样的命令却是好的，
+ * 所以这个 bug 只在 dshq 自己调用时出现。
+ */
+function hostPath(value: string): string {
+  return process.platform === 'win32' ? value.replace(/\\/g, '/') : value
+}
+
 export function buildSandboxArgs(options: {
   runtime: SandboxRuntime
   pluginDir: string
@@ -428,14 +440,14 @@ export function buildSandboxArgs(options: {
     '--cpus',
     options.cpus ?? '2',
     '-v',
-    `${pluginDir}:/plugin:ro`,
+    `${hostPath(pluginDir)}:/plugin:ro`,
     '-v',
-    `${tempDir}:/work:rw`,
+    `${hostPath(tempDir)}:/work:rw`,
     '-w',
     runtime.workdir,
   ]
-  for (const [hostPath, innerPath] of options.mounts ?? []) {
-    args.push('-v', `${hostPath}:${innerPath}:ro`)
+  for (const [mountHost, innerPath] of options.mounts ?? []) {
+    args.push('-v', `${hostPath(mountHost)}:${innerPath}:ro`)
   }
   for (const [key, value] of Object.entries(options.env ?? {})) {
     args.push('-e', `${key}=${value}`)

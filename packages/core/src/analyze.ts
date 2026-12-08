@@ -83,19 +83,36 @@ function scanPluginName(content: string): string | undefined {
   const direct = content.match(/export\s+(?:const|let|var)\s+name\s*=\s*['"`]([^'"`]+)['"`]/)
   if (direct?.[1]) return direct[1]
 
-  // A bundled entry assigns `var name = "…"` and re-exports it in a block.
+  // A bundled entry re-exports it in a block. Minifiers rename the local
+  // binding, so `export { kt as Config, Mt as apply, Tt as name }` is common;
+  // the exported name is the part after `as`, and the local is what holds it.
   const block = content.match(/export\s*\{([^}]*)\}/g)
   if (!block) return undefined
-  const exportsName = block.some((group) =>
-    group
+
+  let localName: string | undefined
+  for (const group of block) {
+    const parts = group
       .slice(group.indexOf('{') + 1, group.lastIndexOf('}'))
       .split(',')
-      .map((part) => part.trim().split(/\s+as\s+/).pop()?.trim())
-      .includes('name'),
-  )
-  if (!exportsName) return undefined
+      .map((part) => part.trim())
+      .filter(Boolean)
+    for (const part of parts) {
+      const match = part.match(/^([A-Za-z_$][\w$]*)\s+as\s+name$/)
+      if (match) {
+        localName = match[1]
+        break
+      }
+    }
+    if (localName) break
+  }
+  if (!localName) return undefined
 
-  const assigned = content.match(/(?:^|[\s;{])(?:var|let|const)\s+name\s*=\s*['"`]([^'"`]+)['"`]/)
+  // The local binding holds the literal: `var name = "x"` or, after
+  // minification, `Tt="x"` / `Tt = "x"`.
+  const escaped = localName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const assigned = content.match(
+    new RegExp(`(?:^|[\\s;{,])${escaped}\\s*=\\s*['"\`]([^'"\`]+)['"\`]`),
+  )
   return assigned?.[1]
 }
 

@@ -28,3 +28,21 @@ describe('analyzePlugin', () => {
     expect(analysis.leakRisks.some((risk) => risk.kind === 'global')).toBe(true)
   })
 })
+
+describe('scanPluginName with minified bundles', () => {
+  it('reads the local binding behind `X as name`', async () => {
+    const { analyzePlugin } = await import('../src/analyze.js')
+    const { mkdtemp, writeFile } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const path = await import('node:path')
+    const dir = await mkdtemp(path.join(tmpdir(), 'dshq-name-'))
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: 'dsh-cost-meter', main: 'index.js' }), 'utf8')
+    await writeFile(
+      path.join(dir, 'index.js'),
+      'var Tt="cost-meter";function Mt(e){}export{kt as Config,Mt as apply,Tt as name};\n',
+      'utf8',
+    )
+    const analysis = await analyzePlugin(dir)
+    expect(analysis.pluginName).toBe('cost-meter')
+  })
+})
