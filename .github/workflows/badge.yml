@@ -1,21 +1,39 @@
-# 给别的仓库用的可复用工作流：跑一次静态检查，把徽章发布到 gh-pages。
+# 给别的仓库用的可复用工作流。两种模式：
 #
-# 徽章不进仓库。提交进仓库的 SVG 只会停在生成那一刻的数字，之后 CI 红十次
-# 它还是原样。这个工作流每次运行都重新渲染，推到 gh-pages，README 引用那一份。
+#   严格（默认）：只读。不写仓库、不要写权限，用 GitHub 自带的 workflow 徽章。
+#   宽松（可选）：额外生成一枚 dshq 分数徽章，推到 gh-pages。
 #
-# 调用方：
+# 严格模式 —— 调用方：
 #
 #   name: dshq
 #   on: [push, pull_request]
-#   permissions:
-#     contents: write   # 只有 publish 任务需要
 #   jobs:
 #     quality:
 #       uses: Seramys/dshq/.github/workflows/badge.yml@v1
 #
-# README 里引用：
+# README 引用 GitHub 自带的徽章（不需要任何额外权限）：
+#
+#   [![dshq](https://github.com/OWNER/REPO/actions/workflows/dshq.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/dshq.yml)
+#
+# 宽松模式 —— 要好看的分数字段徽章，调用方必须显式给写权限：
+#
+#   name: dshq
+#   on: [push, pull_request]
+#   permissions:
+#     contents: write          # 只有 publish 任务用得到
+#   jobs:
+#     quality:
+#       uses: Seramys/dshq/.github/workflows/badge.yml@v1
+#       with:
+#         publish-badge: true
+#
+# README 引用生成的那一枚：
 #
 #   [![dshq](https://raw.githubusercontent.com/OWNER/REPO/gh-pages/dshq.svg)](https://github.com/OWNER/REPO/actions/workflows/dshq.yml)
+#
+# 为什么默认严格：给别人推荐的工作流不该要求 `contents: write`。写权限等于
+# 每个接入的仓库多一个能推分支的 token，而 GitHub 自带的徽章已经能反映
+# 检查的成败。分数徽章是锦上添花，想清楚再开。
 
 name: dshq badge
 
@@ -34,8 +52,12 @@ on:
         description: 逗号分隔的临时豁免，形如 rule:target
         type: string
         default: ""
+      publish-badge:
+        description: "生成分数徽章并推到 gh-pages（需要调用方给 contents: write）"
+        type: boolean
+        default: false
       publish-branch:
-        description: 徽章发布到哪个分支
+        description: 徽章发布到哪个分支（仅 publish-badge 为 true 时使用）
         type: string
         default: gh-pages
     outputs:
@@ -46,8 +68,11 @@ on:
         description: clean | warning | broken
         value: ${{ jobs.scan.outputs.badge }}
 
-permissions:
-  contents: read
+# 不要在这里写 `permissions:`。可复用工作流一旦声明顶层 permissions，
+# 就会**覆盖**调用方给的权限，publish 任务推 gh-pages 时会 403
+# （"Permission to OWNER/REPO.git denied to github-actions[bot]"）。
+# 权限完全交给调用方：严格模式下调用方不声明，默认只读；宽松模式下调用方
+# 声明 `contents: write`，这里才拿得到写权限。
 
 jobs:
   scan:
@@ -57,6 +82,9 @@ jobs:
       badge: ${{ steps.report.outputs.badge }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 只读分析，不需要把 token 留在 .git/config 里给后续步骤用。
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -86,8 +114,6 @@ jobs:
         shell: bash
         env:
           FAIL_ON: ${{ inputs.fail-on }}
-          SCORE: ${{ steps.report.outputs.score }}
-          BADGE: ${{ steps.report.outputs.badge }}
         run: |
           set -euo pipefail
           case "$FAIL_ON" in
@@ -111,13 +137,13 @@ jobs:
             *) echo "::error::unknown fail-on: $FAIL_ON"; exit 1 ;;
           esac
 
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: dshq-report
-          path: dshq-report.json
+      # 报告由 `Seramys/dshq@v1` 自己上传成 artifact（名字 dshq-report），
+      # 这里不要再传一次同名 artifact：同一个 workflow run 里重名会 409
+      # Conflict，整步失败。
 
+      # 宽松模式才渲染分数徽章。严格模式连这一步都不跑，省时间也不产出多余文件。
       - name: Render the badge
+        if: inputs.publish-badge
         shell: bash
         env:
           # action 把钉住的 CLI 装在自己的临时目录里，并把调用方式作为输出给出来；
@@ -134,18 +160,21 @@ jobs:
           test -s "$RUNNER_TEMP/badge/dshq.svg"
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: inputs.publish-badge
         with:
           name: dshq-badge
           path: ${{ runner.temp }}/badge/dshq.svg
 
   publish:
     needs: scan
-    # 只在默认分支上发布；PR 只跑检查，不写分支。
-    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: >-
+      inputs.publish-badge &&
+      github.event_name != 'pull_request' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    # 不要在 job 上写 `permissions:`：可复用工作流的 job 不能把权限提升到
+    # 调用方没给的范围，写 `contents: write` 会让整次运行 startup_failure
+    # （连 job 都起不来）。权限由调用方在自己的 workflow 里声明。
     steps:
       - uses: actions/download-artifact@v4
         with:
