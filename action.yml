@@ -78,8 +78,8 @@ runs:
         # 版本与 tarball 摘要一起钉死。uses: Seramys/dshq@<sha> 钉住了这个
         # 文件，所以这两个值也就钉住了：换一个字节，下面那步会在执行前失败。
         # 发版工作流会自动改写这两行（见 scripts/pin-action.mjs）。
-        DSHQ_CLI_VERSION: 0.1.11
-        DSHQ_CLI_SHA512: 95fdd1c672c9aeab675aee9778c3eb050c361dbf7e9e540cf27676afaaff410345997019cc03eb0ebc4798385c8e8a323b7cde6288ecf7fd1d26543d9f5a5315
+        DSHQ_CLI_VERSION: 0.1.12
+        DSHQ_CLI_SHA512: 50d062c1538e94ed190f0e831ad4d7bb6542cf59c04044d80112cf532ab8b8e88bc2a6b8933a067e9d005b36871446880cc6760ce1daa29c24a0f5170ae60389
       run: |
         set -euo pipefail
         ACTION_PATH="${ACTION_PATH//\\//}"
