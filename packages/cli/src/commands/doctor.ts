@@ -1,6 +1,6 @@
 import path from 'node:path'
 import pc from 'picocolors'
-import { doctor, loadScenarios } from '@dshq/core'
+import { detectSandbox, doctor, loadScenarios } from '@dshq/core'
 import { printDoctorSummary, printError } from '../lib/output.js'
 import { saveJson } from '../lib/report.js'
 
@@ -45,6 +45,29 @@ export async function doctorCommand(options: DoctorCliOptions): Promise<void> {
     }
     if (options.sandbox && runtime !== 'dsh' && runtime !== 'auto') {
       console.error(pc.yellow('dshq: --sandbox 需要真实 DSH 运行时（--real 或 --runtime-mode dsh）'))
+    }
+    // 沙箱能不能用，先查一次再跑。降级发生在跑完才报太晚——不同后端的结果
+    // 不能互相替代，用户需要知道“这次到底跑在哪一层”。
+    if (options.sandbox && (runtime === 'dsh' || runtime === 'auto')) {
+      const availability = await detectSandbox({ timeoutMs: 20_000 })
+      if (!availability.available) {
+        console.error(
+          pc.yellow(
+            `dshq: 没有可用的隔离后端，将退回 best-effort：${availability.reason ?? '原因未知'}`,
+          ),
+        )
+        for (const check of availability.checks ?? []) {
+          if (!check.ok) console.error(pc.dim(`  [--] ${check.layer}: ${check.detail}`))
+        }
+      } else if (!options.json) {
+        console.error(
+          pc.dim(
+            `dshq: sandbox ${availability.backend}${
+              availability.distro ? ` (${availability.distro})` : ''
+            }`,
+          ),
+        )
+      }
     }
 
     const result = await doctor({

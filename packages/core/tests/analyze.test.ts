@@ -46,3 +46,24 @@ describe('scanPluginName with minified bundles', () => {
     expect(analysis.pluginName).toBe('cost-meter')
   })
 })
+
+describe('scanPluginName keeps the unminified shape', () => {
+  const scan = async (code: string) => {
+    const { analyzePlugin } = await import('../src/analyze.js')
+    const { mkdtemp, writeFile } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const path = await import('node:path')
+    const dir = await mkdtemp(path.join(tmpdir(), 'dshq-name2-'))
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: 'pkg', main: 'index.js' }), 'utf8')
+    await writeFile(path.join(dir, 'index.js'), code, 'utf8')
+    return (await analyzePlugin(dir)).pluginName
+  }
+
+  it('reads `export { name }` without an alias', async () => {
+    expect(await scan('const name="plain";export{name};\n')).toBe('plain')
+  })
+
+  it('reads `var name` re-exported as itself', async () => {
+    expect(await scan('var name="b";export{name as name};\n')).toBe('b')
+  })
+})

@@ -126,7 +126,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/badge"
+          if [ -z "${DSHQ_CLI:-}" ]; then
+            echo "::error::the dshq action did not expose its cli output"
+            exit 1
+          fi
           $DSHQ_CLI badge --report dshq-report.json --out "$RUNNER_TEMP/badge/dshq.svg"
+          test -s "$RUNNER_TEMP/badge/dshq.svg"
 
       - uses: actions/upload-artifact@v4
         if: always()

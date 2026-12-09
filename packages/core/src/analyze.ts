@@ -83,9 +83,10 @@ function scanPluginName(content: string): string | undefined {
   const direct = content.match(/export\s+(?:const|let|var)\s+name\s*=\s*['"`]([^'"`]+)['"`]/)
   if (direct?.[1]) return direct[1]
 
-  // A bundled entry re-exports it in a block. Minifiers rename the local
-  // binding, so `export { kt as Config, Mt as apply, Tt as name }` is common;
-  // the exported name is the part after `as`, and the local is what holds it.
+  // A bundled entry re-exports it in a block. Two shapes occur:
+  //   `export { name }`                        (unminified)
+  //   `export { kt as Config, Tt as name }`    (minified: the local is renamed)
+  // In both cases the local binding is what holds the literal.
   const block = content.match(/export\s*\{([^}]*)\}/g)
   if (!block) return undefined
 
@@ -97,9 +98,13 @@ function scanPluginName(content: string): string | undefined {
       .map((part) => part.trim())
       .filter(Boolean)
     for (const part of parts) {
-      const match = part.match(/^([A-Za-z_$][\w$]*)\s+as\s+name$/)
-      if (match) {
-        localName = match[1]
+      const aliased = part.match(/^([A-Za-z_$][\w$]*)\s+as\s+name$/)
+      if (aliased) {
+        localName = aliased[1]
+        break
+      }
+      if (part === 'name') {
+        localName = 'name'
         break
       }
     }

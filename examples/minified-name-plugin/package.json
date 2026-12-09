@@ -1,0 +1,10 @@
+{
+  "name": "dshq-minified-name-demo",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "description": "Regression fixture: a bundled entry that re-exports its name as `X as name`.",
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}

@@ -507,12 +507,16 @@ async function killTree(pid: number | undefined): Promise<void> {
  * A probe snapshot can carry the plugin's own name (`dshq`), the package name
  * (`@dshq/dsh-plugin`), or a scoped path. Accept any of them.
  */
-function makeTargetMatcher(analysis: PluginAnalysis): (name: string | undefined) => boolean {
-  const candidates = new Set(
+function matchesTargetNames(analysis: PluginAnalysis): Set<string> {
+  return new Set(
     [analysis.pluginName, analysis.manifest.name, analysis.manifest.name.split('/').pop()].filter(
       Boolean,
     ) as string[],
   )
+}
+
+function makeTargetMatcher(analysis: PluginAnalysis): (name: string | undefined) => boolean {
+  const candidates = matchesTargetNames(analysis)
   return (name) => Boolean(name && candidates.has(name))
 }
 
@@ -983,8 +987,23 @@ ${(result.stderr || result.stdout).slice(-1500)}`,
     }
 
     if (!snapshot) {
+      // 只写“超时”没法排查：最常见的原因是 fiber 名字和我们在等的不一样。
+      // 把等的是哪个名字、探针实际看到了哪些名字都写出来。
+      const seen = [
+        ...new Set(
+          events
+            .filter((event) => event.type === 'plugin/snapshot' && event.data?.name)
+            .map((event) => String(event.data?.name)),
+        ),
+      ]
+      const waiting = [...matchesTargetNames(analysis)].join(' / ')
+      const detail = seen.length
+        ? `等待 fiber「${waiting}」，探针实际看到：${seen.slice(0, 8).join('、')}${
+            seen.length > 8 ? ` 等 ${seen.length} 个` : ''
+          }`
+        : `等待 fiber「${waiting}」，探针没有记录到任何插件快照（插件可能没被加载）`
       ledger.errors.push(
-        `target plugin did not reach active within ${timeoutMs}ms${
+        `target plugin did not reach active within ${timeoutMs}ms（${detail}）${
           stderr.trim() ? `: ${stderr.trim().split(/\r?\n/).slice(-5).join('\n')}` : ''
         }`,
       )
