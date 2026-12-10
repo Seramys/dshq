@@ -9,6 +9,7 @@
 | 加载成功 | 绿 | 在该 DSH 版本下，插件真实进入 `active` |
 | 加载失败 | 红 | 真实加载失败（入口缺失、apply 抛错等） |
 | 环境不满足 | 黄 | 测试 profile 缺少插件依赖的宿主服务（如 `webServer`），插件停在 pending；这是测试环境限制，不是插件缺陷 |
+| 声明不兼容 | 灰 | 该版本不满足插件 `engines.dsh` 声明的范围，**没有尝试加载**；不算失败、不进兼容性分母 |
 | 未测试 | 灰 | npm 上存在该版本，但还没有跑过 |
 
 判定逻辑在 `packages/web/src/lib/matrix.ts`。黄色状态来自错误里的
@@ -21,6 +22,10 @@ DSH 的版本号都是预发布版（`0.2.2-rc.5`）。`semver.satisfies(version
 `engines.dsh` 会把兼容的 `0.2.2-rc.5` 判成不满足，矩阵直接标红、根本没有真正加载。
 
 现在 `runMatrix` 使用 `semver.satisfies(version, range, { includePrerelease: true })`。
+
+即便如此，`>=0.2.2-rc.5` 依然不包含 `0.2.2-rc.4`——这是真实的声明边界，不是 bug。
+这种情况整格标 `incompatible`（声明不兼容），不写「加载失败」、不扣兼容性分，
+和 `compose` 的 `incompatible` 口径一致。
 
 ## 智能补测
 

@@ -1,14 +1,19 @@
 import type { MatrixEntry } from '@dshq/core'
 
-export type MatrixState = 'pass' | 'fail' | 'blocked' | 'untested'
+export type MatrixState = 'pass' | 'fail' | 'blocked' | 'incompatible' | 'untested'
 
 export function matrixState(entry: MatrixEntry | undefined): MatrixState {
   if (!entry) return 'untested'
   if (entry.loaded) return 'pass'
+  // 插件声明面就排除了这个版本（engines.dsh 不满足）：没有尝试加载，
+  // 不是兼容性缺陷，单独标成 incompatible，不参与通过率。
+  if (entry.incompatible) return 'incompatible'
   if (entry.blocked) return 'blocked'
   // 测试 profile 缺少宿主服务导致的未激活，不是插件本身的兼容性缺陷，
   // 单独标成 blocked（黄），避免和真正的加载失败（红）混为一谈。
+  // 旧报告没有 incompatible 字段，只能从错误文本判断。
   const raw = `${entry.error ?? ''} ${entry.findings?.[0]?.message ?? ''}`
+  if (/engine range|engines\.dsh/i.test(raw)) return 'incompatible'
   return /waiting for service|did not activate/i.test(raw) ? 'blocked' : 'fail'
 }
 
@@ -40,6 +45,7 @@ export function matrixStateLabel(entry: MatrixEntry | undefined): string {
   if (state === 'pass') return '加载成功'
   if (state === 'fail') return '加载失败'
   if (state === 'blocked') return '环境不满足'
+  if (state === 'incompatible') return '声明不兼容'
   return '未测试'
 }
 

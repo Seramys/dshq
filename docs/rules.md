@@ -1,6 +1,6 @@
 # 规则与评分
 
-> 15 条规则、评分公式、证据强度与徽章判定。
+> 18 条规则、评分公式、证据强度与徽章判定。
 >
 > 返回 [README](../README.md)。
 
@@ -16,15 +16,18 @@
 | `graph/missing-service` | error | 声明的服务存在 |
 | `graph/unused-dependency` | warn | 声明但未使用 |
 | `effects/no-leak-on-unload` | error / warn | 卸载后无残留 / 静态泄漏风险 |
-| `effects/no-duplicate-registration` | error | 重复注册 |
+| `effects/no-duplicate-registration` | error | 重复注册（mock 按注册名；真实快照只有标签，同名注册撞车由 DSH 自己报 `already registered`） |
 | `lifecycle/order` | warn | 卸载顺序是加载的逆序 |
 | `coeffects/activate-on-provide` | info | 依赖出现时激活 |
 | `coeffects/deactivate-on-remove` | info | 依赖消失时停用 |
 | `hmr/preserve-state` | info / warn | HMR 场景 |
-| `compat/dsh-version` | error | 版本矩阵加载 |
+| `compat/dsh-version` | error / info | error 仅限真实加载失败；`engines.dsh` 范围外的版本记 info（声明不兼容，未尝试加载） |
 | `perf/load-time-budget` | warn | 加载时间预算 |
 | `perf/effect-count-budget` | warn | effect 数量预算 |
-| `security/no-unsafe-spawn` | warn | 外部进程 / worker |
+| `security/no-unsafe-spawn` | warn | 外部进程 / worker（含 execSync / spawnSync） |
+| `security/env-access` | warn | 读取环境变量（静态推断） |
+| `security/observed-spawn` | warn | mock 运行时观测到启动外部进程 |
+| `security/observed-network` | warn | mock 运行时观测到网络访问 |
 | `manifest/dsh-field` | warn | 缺少 dsh 元数据 |
 | `manifest/entry` | error | 缺少入口 |
 

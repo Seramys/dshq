@@ -6,14 +6,18 @@ import ErrorBoundary from '@/components/ErrorBoundary'
 import Sidebar from '@/components/Sidebar'
 import TitleBar from '@/components/TitleBar'
 import { useToast } from '@/components/Toaster'
+import RunIsolationDialog from '@/components/RunIsolationDialog'
 import { Card } from '@/components/ui'
 import { loadReports } from '@/lib/data'
+import { applyUpdate, checkUpdate, UPDATE_POLL_MS, type UpdateInfo } from '@/lib/update'
 import {
   engineEndpointAvailable,
   fetchEngineStatus,
   isEngineBusy,
   runEngine,
   type EngineStatus,
+  type IsolationChoice,
+  type RunRequest,
 } from '@/lib/engine'
 import { useHostSidebarOpen } from '@/lib/host'
 import { type View, type ViewKind } from '@/lib/navigation'
@@ -25,6 +29,7 @@ import {
   type NavLayout,
 } from '@/lib/layout'
 import EnterprisePage from '@/pages/EnterprisePage'
+import ComposePage from '@/pages/ComposePage'
 import MatrixPage from '@/pages/MatrixPage'
 import OverviewPage from '@/pages/OverviewPage'
 import PluginDetailPage from '@/pages/PluginDetailPage'
@@ -55,6 +60,25 @@ function readMotion(): boolean {
   }
 }
 
+/** 默认执行环境：首次打开是 Docker；设置里改过就按用户的来。 */
+function readIsolation(): IsolationChoice {
+  try {
+    const stored = localStorage.getItem('dshq.isolation')
+    if (stored === 'docker' || stored === 'wsl' || stored === 'best-effort') return stored
+  } catch {
+    // localStorage 被禁用时用默认值。
+  }
+  return 'docker'
+}
+
+function writeIsolation(value: IsolationChoice): void {
+  try {
+    localStorage.setItem('dshq.isolation', value)
+  } catch {
+    // 存不了也不影响本次运行。
+  }
+}
+
 function readEmbedded(): boolean {
   try {
     return new URLSearchParams(window.location.search).get('embedded') === '1'
@@ -70,7 +94,7 @@ function readViewFromHash(): View {
     if (kind === 'plugins') {
       return { kind: 'plugins', pluginId: rest.length ? decodeURIComponent(rest.join('/')) : undefined }
     }
-    if (['overview', 'matrix', 'registry', 'enterprise', 'settings'].includes(kind)) {
+    if (['overview', 'matrix', 'compose', 'registry', 'enterprise', 'settings'].includes(kind)) {
       return { kind: kind as ViewKind }
     }
   } catch {
@@ -85,6 +109,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState<View>(() => readViewFromHash())
   const [commandOpen, setCommandOpen] = useState(false)
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [theme, setTheme] = useState<Theme>(() => readTheme())
   const [reduceMotion, setReduceMotion] = useState(() => readMotion())
   const [embedded] = useState(() => readEmbedded())
@@ -154,39 +179,49 @@ export default function App() {
 
   const engineBusy = isEngineBusy(engineStatus)
 
-  const runScan = async () => {
-    const status = await runEngine({ mode: 'all' })
+  // 运行前先确认执行环境：插件代码会真实执行，不能静默挑后端。
+  const [isolation, setIsolation] = useState<IsolationChoice>(() => readIsolation())
+  const [pendingRun, setPendingRun] = useState<{ request: RunRequest; title: string } | null>(null)
+
+  const requestRun = (request: RunRequest, title: string) => {
+    setPendingRun({ request, title })
+  }
+
+  const isolationLabel = (choice: IsolationChoice) =>
+    choice === 'docker' ? 'Docker 容器' : choice === 'wsl' ? 'WSL2' : '尽力隔离'
+
+  const executeRun = async (request: RunRequest, choice: IsolationChoice) => {
+    const status = await runEngine({ ...request, isolation: choice })
     if (!status) {
       toast('体检服务不可用：请在 DSH 外启动 dshq inspect，或等待控制台就绪。', 'error')
       return
     }
     setEngineStatus(status)
-    toast('已开始真实 DSH 体检，完成后会自动刷新。', 'success')
+    if (request.mode === 'all') {
+      toast(`已开始真实 DSH 体检（${isolationLabel(choice)}），完成后会自动刷新。`, 'success')
+    } else if (request.mode === 'matrix') {
+      const versions = request.versions ?? []
+      toast(
+        versions.length
+          ? `已开始真实版本矩阵（${isolationLabel(choice)}）：${versions.join(', ')}`
+          : `已开始真实版本矩阵（${isolationLabel(choice)}）。`,
+        'success',
+      )
+    } else if (request.mode === 'scenario') {
+      toast(`已开始真实场景测试（${isolationLabel(choice)}）：${request.scenarios.length} 个场景`, 'success')
+    }
   }
 
-  const runMatrix = async (versions: string[]) => {
-    const status = await runEngine({ mode: 'matrix', versions })
-    if (!status) {
-      toast('体检服务不可用：请在 DSH 外启动 dshq inspect，或等待控制台就绪。', 'error')
-      return
-    }
-    setEngineStatus(status)
-    toast(
-      versions.length
-        ? `已开始真实版本矩阵：${versions.join(', ')}`
-        : '已开始真实版本矩阵。',
-      'success',
-    )
+  const runScan = () => {
+    requestRun({ mode: 'all' }, '开始体检')
   }
 
-  const runScenarios = async (plugin: string, scenarios: string[]) => {
-    const status = await runEngine({ mode: 'scenario', plugin, scenarios })
-    if (!status) {
-      toast('体检服务不可用：请在 DSH 外启动 dshq inspect', 'error')
-      return
-    }
-    setEngineStatus(status)
-    toast(`已开始真实场景测试：${scenarios.length} 个场景`, 'success')
+  const runMatrix = (versions: string[]) => {
+    requestRun({ mode: 'matrix', versions }, versions.length ? `版本矩阵：${versions.join(', ')}` : '版本矩阵')
+  }
+
+  const runScenarios = (plugin: string, scenarios: string[]) => {
+    requestRun({ mode: 'scenario', plugin, scenarios }, `场景测试：${scenarios.length} 个场景`)
   }
 
   const cancelScan = async () => {
@@ -228,11 +263,56 @@ export default function App() {
     if (window.location.hash !== next) window.history.replaceState(null, '', next)
   }, [view.kind, view.pluginId])
 
+  // 定时检查新版本；只有真的有新版本时右上角才出现「更新」。
+  useEffect(() => {
+    let cancelled = false
+    let retry: number | undefined
+    const check = async () => {
+      if (document.visibilityState === 'hidden') return
+      const { info } = await checkUpdate()
+      if (cancelled) return
+      setUpdateInfo(info && info.hasUpdate ? info : null)
+      // 控制台冷启动时 npm view 要两秒多，先回 pending；几秒后自动补一刀。
+      if (info?.pending) retry = window.setTimeout(() => void check(), 3000)
+    }
+    void check()
+    const timer = window.setInterval(() => void check(), UPDATE_POLL_MS)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void check()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      cancelled = true
+      window.clearTimeout(retry)
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
+
+  const runUpdate = async () => {
+    const result = await applyUpdate()
+    toast(result.message, result.ok ? 'success' : 'error')
+    if (result.ok) setUpdateInfo(null)
+  }
+
   useEffect(() => {
     const onHash = () => setView(readViewFromHash())
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+
+  // 嵌在 DSH 面板里时，把当前页签回报给面板，让它重开时回到同一页。
+  useEffect(() => {
+    if (!embedded) return
+    try {
+      window.parent?.postMessage(
+        { type: 'dshq:navigate', hash: window.location.hash },
+        '*',
+      )
+    } catch {
+      // 非嵌入环境
+    }
+  }, [embedded, view.kind, view.pluginId])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -290,6 +370,7 @@ export default function App() {
           scenarioOptions={engineStatus?.scenarios ?? []}
           engineBusy={engineBusy}
           onRunScenarios={runScenarios}
+          embedded={embedded}
         />
       )
     }
@@ -316,6 +397,11 @@ export default function App() {
         />
       )
     }
+    if (view.kind === 'compose') {
+      return (
+        <ComposePage engineStatus={engineStatus} reports={reports} />
+      )
+    }
     if (view.kind === 'registry') return <RegistryPage reports={reports} />
     if (view.kind === 'enterprise') return <EnterprisePage />
     return (
@@ -324,6 +410,11 @@ export default function App() {
         onThemeChange={setTheme}
         reduceMotion={reduceMotion}
         onReduceMotion={setReduceMotion}
+        isolation={isolation}
+        onIsolationChange={(value) => {
+          setIsolation(value)
+          writeIsolation(value)
+        }}
       />
     )
   })()
@@ -338,6 +429,8 @@ export default function App() {
         showNav={showTopNav}
         placement={placement}
         navLayout={navLayout}
+        update={updateInfo ? { latest: updateInfo.latest } : null}
+        onUpdate={() => void runUpdate()}
         onTogglePlacement={() => {
           const next = nextLayout(navLayout, width, { hostSidebarOpen })
           setNavLayout(next)
@@ -367,6 +460,20 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      <RunIsolationDialog
+        open={pendingRun !== null}
+        title={pendingRun?.title ?? ''}
+        initial={isolation}
+        onClose={() => setPendingRun(null)}
+        onConfirm={(choice) => {
+          const pending = pendingRun
+          if (!pending) return
+          // 弹窗里的选择只作用于这一次；默认值只由设置页决定。
+          setPendingRun(null)
+          void executeRun(pending.request, choice)
+        }}
+      />
 
       <CommandPalette
         open={commandOpen}

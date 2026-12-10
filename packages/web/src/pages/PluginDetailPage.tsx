@@ -42,10 +42,13 @@ export default function PluginDetailPage({
   scenarioOptions = [],
   engineBusy = false,
   onRunScenarios,
+  embedded = false,
 }: {
   report: Report
   onBack: () => void
   onRunScan?: () => void
+  /** 是否在 DSH 的 iframe（?embedded=1）里打开。 */
+  embedded?: boolean
   scenarioOptions?: Array<{
     id: string
     name: string
@@ -94,6 +97,30 @@ export default function PluginDetailPage({
     { key: 'findings', label: '问题', count: report.findings.length },
     { key: 'matrix', label: '矩阵', count: report.matrix?.length ?? 0 },
   ]
+
+  /**
+   * 面板嵌在 DSH 里时，这个页面只是 iframe 中的一页；点「打开」要在浏览器里
+   * 打开同一个插件的完整页面。本来就在浏览器里时，改成复制链接——那时再开
+   * 一个新标签只是重复当前页。
+   */
+  const pluginUrl = () => {
+    const url = new URL(window.location.href)
+    url.search = ''
+    url.hash = `#/plugins/${encodeURIComponent(report.id)}`
+    return url.toString()
+  }
+
+  const openInBrowser = () => {
+    const url = pluginUrl()
+    if (embedded) {
+      window.open(url, '_blank', 'noopener')
+      return
+    }
+    void navigator.clipboard
+      .writeText(url)
+      .then(() => toast('插件链接已复制', 'success'))
+      .catch(() => toast('当前浏览器不允许写剪贴板', 'error'))
+  }
 
   const exportJson = () => {
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' })
@@ -199,10 +226,11 @@ export default function PluginDetailPage({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => toast('完整报告请在 dshq inspect 中打开', 'default')}
+              onClick={openInBrowser}
+              title={embedded ? '在浏览器里打开这个插件的完整页面' : '复制这个插件的链接'}
             >
               <ArrowUpRight className="h-3 w-3" />
-              打开
+              {embedded ? '打开' : '复制链接'}
             </Button>
           </div>
         </div>

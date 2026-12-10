@@ -5,12 +5,14 @@ import {
   Globe2,
   Grid3X3,
   LayoutDashboard,
+  PackageCheck,
   PanelLeft,
   PanelTop,
   RefreshCw,
   Search,
   Settings2,
   ShieldCheck,
+  ArrowUp,
 } from 'lucide-react'
 import type { ViewKind } from '@/lib/navigation'
 import { cn } from '@/lib/utils'
@@ -19,6 +21,7 @@ export const NAV_ITEMS: Array<{ key: ViewKind; label: string; icon: typeof Layou
   { key: 'overview', label: '概览', icon: LayoutDashboard },
   { key: 'plugins', label: '插件', icon: Boxes },
   { key: 'matrix', label: '版本矩阵', icon: Grid3X3 },
+  { key: 'compose', label: '组合', icon: PackageCheck },
   { key: 'registry', label: '注册表', icon: Globe2 },
   { key: 'enterprise', label: '企业策略', icon: ShieldCheck },
   { key: 'settings', label: '设置', icon: Settings2 },
@@ -34,6 +37,8 @@ export default function TitleBar({
   navLayout,
   onTogglePlacement,
   embedded = false,
+  update,
+  onUpdate,
 }: {
   active: ViewKind
   onNavigate: (kind: ViewKind) => void
@@ -46,6 +51,9 @@ export default function TitleBar({
   navLayout: 'auto' | 'top' | 'side'
   onTogglePlacement: () => void
   embedded?: boolean
+  /** 有新版本时才传：右上角出现「↑ 更新」。 */
+  update?: { latest: string } | null
+  onUpdate?: () => void
 }) {
   return (
     <div className="flex h-11 w-full shrink-0 select-none items-center gap-3 border-b border-[var(--border)] bg-[var(--surface-muted)] px-3">
@@ -94,6 +102,17 @@ export default function TitleBar({
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {update && (
+          <button
+            type="button"
+            onClick={onUpdate}
+            className="flex items-center gap-1 rounded-full border border-[var(--brand-border)] bg-[var(--brand-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--brand-fg)] transition-colors hover:border-[var(--brand-fg)]"
+            title={`有新版本 ${update.latest}，点击更新`}
+          >
+            <ArrowUp className="h-3 w-3" />
+            <span>更新</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onCommand}

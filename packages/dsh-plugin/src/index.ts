@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import http from 'node:http'
@@ -35,6 +35,59 @@ function serviceReachable(url: string, timeout = 800): Promise<boolean> {
 /** 4322 上是否已有服务在监听（dshq inspect 或静态报告控制台都算）。 */
 function consoleReachable(timeout = 800): Promise<boolean> {
   return serviceReachable(`${CONSOLE_URL}/api/status`, timeout)
+}
+
+/**
+ * 控制台是否具备当前版本的功能（`/api/update`）。
+ *
+ * 只判断 4322 上有没有服务不够：用户升级 dshq 后，旧的控制台进程还活着，
+ * 页面会拿到 SPA 回落而不是 JSON，表现为「检查更新失败」。这里探测新接口，
+ * 缺了就把旧进程换掉。
+ */
+async function consoleUpToDate(timeout = 1500): Promise<boolean> {
+  return new Promise((resolve) => {
+    const request = http.get(`${CONSOLE_URL}/api/update`, { timeout }, (response) => {
+      const type = String(response.headers['content-type'] ?? '')
+      response.resume()
+      // 只有旧控制台才会回 SPA 回落（text/html）或 404，那才是真的需要重启。
+      resolve(response.statusCode === 200 && type.includes('application/json'))
+    })
+    // 探测超时/连接抖动不是「旧控制台」的证据：控制台可能正在忙。
+    // 重启会直接杀掉正在跑的扫描，宁可这轮不处理，30 秒后再看。
+    request.on('error', () => resolve(true))
+    request.on('timeout', () => {
+      request.destroy()
+      resolve(true)
+    })
+  })
+}
+
+function runCommand(file: string, args: string[], timeout = 8000): Promise<{ stdout: string }> {
+  return new Promise((resolve) => {
+    execFile(file, args, { timeout, windowsHide: true }, (error, stdout) => {
+      resolve({ stdout: error ? '' : String(stdout ?? '') })
+    })
+  })
+}
+
+/** 结束占用 4322 的旧控制台（只杀监听该端口的 node 进程）。 */
+async function stopStaleConsole(): Promise<void> {
+  if (process.platform !== 'win32') {
+    // POSIX 上用 lsof 找到监听进程再结束；找不到就放弃，交给用户重启。
+    const result = await runCommand('sh', ['-c', `lsof -ti tcp:${CONSOLE_PORT}`], 5000)
+    const pid = Number(result.stdout.trim().split(/\s+/)[0])
+    if (Number.isFinite(pid) && pid > 0) process.kill(pid, 'SIGTERM')
+    return
+  }
+  const result = await runCommand('powershell', [
+    '-NoProfile',
+    '-Command',
+    `(Get-NetTCPConnection -LocalPort ${CONSOLE_PORT} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess`,
+  ])
+  const pid = Number(result.stdout.trim())
+  if (Number.isFinite(pid) && pid > 0 && pid !== process.pid) {
+    await runCommand('taskkill', ['/PID', String(pid), '/F'])
+  }
 }
 
 interface CliLaunch {
@@ -190,7 +243,17 @@ async function ensureConsole(): Promise<void> {
   if (AUTOSTART_DISABLED || consoleBusy) return
   consoleBusy = true
   try {
-    if (await consoleReachable()) return
+    if (await consoleReachable()) {
+      // 旧控制台没有 /api/update：换掉它，否则「检查更新」永远失败。
+      if (await consoleUpToDate()) return
+      console.log('[dshq] 检测到旧控制台，正在重启以启用新功能')
+      await stopStaleConsole()
+      const deadline = Date.now() + 8000
+      while (Date.now() < deadline) {
+        await sleep(400)
+        if (!(await consoleReachable())) break
+      }
+    }
     startConsole()
     const deadline = Date.now() + 20_000
     while (Date.now() < deadline) {
@@ -316,4 +379,127 @@ export function apply(ctx: any): void {
       }
     },
   })
+
+  // 组合测试：面板里一句话就能跑「当前 profile 的第三方插件」，
+  // 执行交给控制台的 compose 任务队列（外部子进程），不在 DSH 宿主里跑插件代码。
+  tools.register({
+    name: 'dshq_compose',
+    description:
+      'Run a DSHQ composition test on a set of plugins (or the current profile) and return the verdict, conflicts and a keep/drop suggestion.',
+    parameters: {
+      sources: {
+        type: 'string',
+        required: false,
+        description:
+          'Comma separated plugin sources (dirs, npm:pkg@ver, gh:owner/repo, .tgz). Omit to use the current profile.',
+      },
+      profile: {
+        type: 'string',
+        required: false,
+        description: 'DSH profile name to compose when `sources` is omitted.',
+      },
+      mode: {
+        type: 'string',
+        required: false,
+        description: 'static | mock | real (default: static).',
+      },
+      versions: {
+        type: 'string',
+        required: false,
+        description: 'Comma separated DSH versions or tags, e.g. "latest,alpha".',
+      },
+    },
+    output: {
+      schema: { type: 'object' },
+      render: (_args: unknown, value: unknown) => [
+        { type: 'text', text: JSON.stringify(value, null, 2) },
+      ],
+    },
+    async execute(args: {
+      sources?: string
+      profile?: string
+      mode?: string
+      versions?: string
+    }) {
+      const request = {
+        ...(args.sources
+          ? {
+              sources: args.sources
+                .split(',')
+                .map((value) => value.trim())
+                .filter(Boolean),
+            }
+          : { fromProfile: args.profile ?? 'web' }),
+        mode: (args.mode ?? 'static') as 'static' | 'mock' | 'real',
+        ...(args.versions
+          ? {
+              dshVersions: args.versions
+                .split(',')
+                .map((value) => value.trim())
+                .filter(Boolean),
+            }
+          : {}),
+      }
+      return runComposeThroughConsole(request)
+    },
+  })
+}
+
+/**
+ * 面板侧的组合入口：把任务交给控制台的 `/api/compose` 队列，
+ * 轮询到结束再返回结论。控制台不在线时给出明确提示，而不是在宿主里跑。
+ */
+async function runComposeThroughConsole(request: Record<string, unknown>): Promise<unknown> {
+  const submit = await fetch(`${CONSOLE_URL}/api/compose`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(request),
+  }).catch(() => undefined)
+  if (!submit?.ok) {
+    return {
+      ok: false,
+      error: `控制台没有响应（${CONSOLE_URL}）。先在终端运行 dshq inspect，或打开 DSHQ 面板让它自动拉起。`,
+    }
+  }
+  const job = (await submit.json()) as { id: string }
+  const deadline = Date.now() + 10 * 60_000
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const response = await fetch(`${CONSOLE_URL}/api/compose/${job.id}`, {
+      cache: 'no-store',
+    }).catch(() => undefined)
+    if (!response?.ok) continue
+    const current = (await response.json()) as {
+      state: string
+      report?: {
+        verdict?: string
+        conflicts?: unknown[]
+        advice?: { keep?: string[]; drop?: string[] }
+      }
+      error?: string
+      refused?: boolean
+    }
+    if (current.state === 'running' || current.state === 'queued') continue
+    if (current.state !== 'done') {
+      return {
+        ok: false,
+        state: current.state,
+        refused: current.refused === true,
+        error: current.error,
+        hint: current.refused
+          ? '远程插件需要沙箱后端；安装并启动 Docker Desktop 后重试。'
+          : undefined,
+      }
+    }
+    return {
+      ok: true,
+      jobId: job.id,
+      url: `${CONSOLE_URL}/?embedded=1#/compose`,
+      verdict: current.report?.verdict,
+      conflicts: current.report?.conflicts?.length ?? 0,
+      keep: current.report?.advice?.keep,
+      drop: current.report?.advice?.drop,
+    }
+  }
+  return { ok: false, error: '组合任务超时（10 分钟）', jobId: job.id }
 }

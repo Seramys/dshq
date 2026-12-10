@@ -1,5 +1,6 @@
 import pc from 'picocolors'
 import { doctor, scanProfile, type DoctorOptions, type Report } from '@dshq/core'
+import { resolveIsolation } from '../lib/isolation.js'
 import { printError } from '../lib/output.js'
 import { saveJson } from '../lib/report.js'
 
@@ -15,6 +16,8 @@ export interface CheckCliOptions {
   dshCache?: string
   keepTemp?: boolean
   timeout?: string
+  sandbox?: boolean
+  isolation?: string
   allowUntested?: boolean
   strict?: boolean
   allowNetwork?: boolean
@@ -84,6 +87,7 @@ export async function checkCommand(options: CheckCliOptions): Promise<void> {
         keepTemp: options.keepTemp,
         timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : undefined,
         matrixVersions,
+        isolation: resolveIsolation(options),
       }
       try {
         const result = await doctor(doctorOptions)

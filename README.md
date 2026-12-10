@@ -311,12 +311,42 @@ node packages/cli/dist/index.js check --profile desktop --real --allow-untested
 | `dshq scan --list-profiles` | 列出本机 DSH profiles |
 | `dshq scan --profile <name>` | 列出 profile 里装了哪些第三方插件 |
 | `dshq check --profile <name>` | 扫描 profile，并对每个插件跑 doctor |
+| `dshq init <dir>` | 生成能通过 doctor 与契约测试的插件骨架 |
+| `dshq dev --plugin <dir>` | 监听插件目录，保存即重跑体检 |
+| `dshq test:contract --plugin <dir>` | 最小插件契约测试（manifest/apply/卸载/重复注册） |
+| `dshq publish:check --plugin <dir>` | 发布前一条命令判断能不能发 |
 | `dshq doctor --plugin <dir>` | 图谱、effect、生命周期、规则、评分（默认 mock runtime） |
 | `dshq doctor --plugin <dir> --real` | 在真实 DSH 进程里加载 / 卸载插件 |
 | `dshq doctor --matrix 0.2.3,0.3.0` | 附带 DSH 版本矩阵 |
 | `dshq doctor --scenario "scenarios/*.yaml"` | 体检时跑场景 |
 | `dshq test --scenario <glob>` | 只跑场景，输出 PASS/FAIL |
 | `dshq matrix --dsh 0.2.3,0.3.0` | 单独跑矩阵 |
+| `dshq compose <dirs...> --dry-run` | 静态对比一组插件的声明面冲突（毫秒级） |
+| `dshq compose <dirs...>` | 共享 mock 上下文里真跑 apply()，找跨插件注册冲突 |
+| `dshq compose <dirs...> --mode real` | 真实 DSH 进程里加载整组插件 |
+| `dshq compose --from-profile <name>` | 直接组合测试本机 profile 里已装的第三方插件 |
+| `dshq compose npm:pkg@ver gh:owner/repo` | 组合远程插件：下载到临时沙箱，不碰本机 profile |
+| `dshq inspect` → 组合页签 | 在控制台里选插件、模式和 DSH 版本，可视化下发组合测试 |
+| `dshq compose ... --check` | CI 门禁：非 pass 退出 1，输出 Markdown 摘要 |
+| `dshq compose-diff <old> <new>` | 对比两次组合报告，标出回归与修复 |
+| `dshq trust add <spec>` | 审阅远程来源（绑定内容摘要），T1 仍需沙箱 |
+| `dshq compose ... --policy <file>` | 企业策略：通过率、禁止能力、强制隔离、fake 服务 |
+| `dshq compose ... --publish <registry>` | 发布组合报告，得到分享页与托管徽章 |
+| `dshq compose-recommend --plugins a,b` | 在 registry 里找包含这些插件的已验证组合 |
+| `dshq cache clear` | 清理组合结果缓存（key 含内容摘要/版本/隔离） |
+| `dshq compose ... --concurrency <n>` | 并行跑多个已缓存版本 |
+| `dshq compose ... --policy-preset strict` | 执行前能力拦截（strict/balanced/permissive） |
+| `dshq policy show` / `policy validate` | 查看生效策略与来源、校验策略文件 |
+| `dshq compose --reproduce <report>` | 按报告里记录的输入原样重跑 |
+| `dshq verify-report <report>` | 校验报告哈希并比较环境指纹 |
+| `dshq compose ... --chunk <n>` | 大组合分批执行，合并冲突并给出保留/去掉建议 |
+| 服务补齐四层 | 底座已有 → 单包 → 最轻 bundle → fake，逐项写进报告 |
+| `dshq compose --profile-scan` | 扫本机 profile 全部第三方插件做组合 |
+| 控制台组合页 | 冲突图 + 一键按建议保留 |
+| DSH 面板 | 「组合」页签 + `dshq_compose` 工具（交给控制台队列执行） |
+| `node scripts/smoke-compose.mjs` | 组合测试端到端自检（8 项，无需 Docker） |
+| 控制台右上角 / 设置-关于 | 有新版本时出现「更新」；设置里可手动检查并下载 |
+| GitHub Action `mode: compose` | PR 里跑组合矩阵、评论、基线回归与徽章发布 |
 | `dshq profile --report <json>` | 聚合 trace 的耗时、token、成本 |
 | `dshq report --report <json> --out <html>` | 生成独立 HTML 报告 |
 | `dshq badge --report <json> --out <svg>` | 生成 SVG 徽章 |
@@ -382,7 +412,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: Seramys/dshq@v1
+      - uses: Seramys/dshq@v2
         with:
           plugin: .
           profile: web
@@ -511,8 +541,9 @@ Node ≥ 24.9、可用的 `@deepseek-ai/dsh`、以及插件的已构建 JS 入�
 
 ## 安全与限制
 
-- **默认是 best-effort 隔离**：临时 workspace、临时 DSH home、默认禁网、资源 / 时间限制、kill 进程树。报告标 `isolation: best-effort`。
-- **`--sandbox` 走三层阶梯**（与 Codex / Dev Containers 同思路）：
+- **真实运行默认自动选择执行环境**（`--isolation auto`）：Docker → WSL2 → best-effort 依次探测，用的是哪一层写进 `isolationBackend`。都没有时才退回 best-effort：临时 workspace、临时 DSH home、默认禁网、资源 / 时间限制、kill 进程树，并写一条降级警告。
+- **显式指定后端**：`--isolation docker`、`--isolation wsl` 或 `--isolation best-effort`。显式选择的环境不可用时直接报错，不会静默降级；控制台在每次运行前弹窗确认并当场探测。`--sandbox` 保留为 `--isolation auto` 的别名。
+- **三层阶梯**（与 Codex / Dev Containers 同思路）：
 
   | 层 | 条件 | 隔离手段 | 报告 |
   | --- | --- | --- | --- |

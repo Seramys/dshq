@@ -221,7 +221,14 @@ export function analyzeAst(
         }
       }
 
-      const processCall = ['spawn', 'exec', 'execFile'].includes(name ?? '')
+      const processCall = [
+        'spawn',
+        'exec',
+        'execFile',
+        'spawnSync',
+        'execSync',
+        'execFileSync',
+      ].includes(name ?? '')
       const isBare = ts.isIdentifier(node.expression)
       const parts = propertyParts(node.expression)
       if (processCall && (isBare || (parts && isChildProcessReceiver(parts.receiver, sourceFile)))) {

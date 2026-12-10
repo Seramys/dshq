@@ -11,12 +11,20 @@ import type {
   PluginAnalysis,
 } from './types.js'
 import { DSH_SERVICES } from './dsh-services.js'
+import {
+  installCapabilityHooks,
+  mergeCapabilities,
+  type Capability,
+  type CapabilityKind,
+} from './capabilities.js'
 import { hash } from './utils.js'
 
 export interface SimulationResult {
   ledger: EffectLedger
   applied: boolean
   error?: string
+  /** apply() 期间观测到的 fs / 网络 / 子进程访问（观测，不是拦截）。 */
+  capabilities: Capability[]
 }
 
 /**
@@ -143,7 +151,8 @@ interface Registration {
 }
 
 class MockContext {
-  readonly pluginId: string
+  /** 当前正在执行的插件；组合模拟时会在 apply 之间切换，记录仍按插件归属。 */
+  pluginId: string
   private seq = 0
   private registrations: Registration[] = []
   private live = new Map<string, Set<string>>()
@@ -264,42 +273,85 @@ class MockContext {
     return undefined
   }
 
+  /**
+   * 按真实 Cordis 的 effect 语义执行一个回调，返回它的 disposer。
+   *
+   * Cordis 会把回调的返回值统一当 effect 处理：函数是 disposer；生成器要
+   * 执行到底并收集每个 yield 的 disposer（`ctx.effect(function* () { yield … })`
+   * 是 DSH 里的常见写法）；Promise 会被等待，失败计入 ledger 而不是变成
+   * 未处理的 rejection。错误只记录、不冒泡——一个插件失败不能打断其余插件。
+   */
+  private runEffect(fn: () => unknown, label: string): (() => void) | undefined {
+    try {
+      const result = fn()
+      if (typeof result === 'function') return result as () => void
+      if (result && typeof result === 'object') {
+        if (typeof (result as PromiseLike<unknown>).then === 'function') {
+          ;(result as Promise<unknown>).catch((error) => {
+            this.errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`)
+          })
+          return undefined
+        }
+        if (Symbol.iterator in result) {
+          const disposers: Array<() => void> = []
+          const iter = (result as Iterable<unknown>)[Symbol.iterator]()
+          while (true) {
+            const step = iter.next()
+            if (step.done) break
+            if (typeof step.value === 'function') disposers.push(step.value as () => void)
+          }
+          return () => {
+            for (const dispose of disposers.reverse()) {
+              try {
+                dispose()
+              } catch (error) {
+                this.errors.push(
+                  `dispose ${label}: ${error instanceof Error ? error.message : String(error)}`,
+                )
+              }
+            }
+          }
+        }
+      }
+    } catch (error) {
+      this.errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return undefined
+  }
+
   effect(fn: () => unknown): () => void {
     let inner: (() => void) | undefined
     const record = this.add('config', `effect:${this.seq++}`, () => inner?.())
-    try {
-      const result = fn()
-      if (typeof result === 'function') inner = result as () => void
-    } catch (error) {
-      this.errors.push(`effect: ${error instanceof Error ? error.message : String(error)}`)
-    }
+    inner = this.runEffect(fn, 'effect')
     return record
   }
 
   plugin(name: string, apply?: (ctx: unknown) => unknown): () => void {
-    const dispose = this.add('plugin', name, () => {})
+    let inner: (() => void) | undefined
+    const dispose = this.add('plugin', name, () => inner?.())
     if (typeof apply === 'function') {
-      try {
-        apply(this)
-      } catch (error) {
-        this.errors.push(`child plugin ${name}: ${error instanceof Error ? error.message : String(error)}`)
-      }
+      inner = this.runEffect(() => apply(this.facade()), `child plugin ${name}`)
     }
     return dispose
   }
 
-  inject(deps: string[] | string, fn: () => unknown): () => void {
+  inject(deps: string[] | string, fn: (scoped: unknown) => unknown): () => void {
     const list = Array.isArray(deps) ? deps : [deps]
-    const available = list.every((dep) => this.live.has(this.key('service', dep)))
+    const available = list.every((dep) => this.has(dep))
+    let inner: (() => void) | undefined
     if (available) {
       this.activated.push(list.join(','))
-      try {
-        fn()
-      } catch (error) {
-        this.errors.push(`inject: ${error instanceof Error ? error.message : String(error)}`)
-      }
+      // 真实 Cordis 的 `inject(deps, cb)` 会把**子 context** 传给回调
+      // （cordis 内部是 `runtime.callback(this.ctx, config)`）。插件里最常见的
+      // 写法 `ctx.inject(deps, (scoped) => scoped.effect(...))` 依赖这个参数；
+      // 之前这里调的是 `fn()`，参数是 undefined，标准写法会在 mock 里崩成
+      // `Cannot read properties of undefined (reading 'effect')`，把正常插件
+      // 误判成 broken。宿主服务（web/slots/settings…）按 DSH profile 提供处理，
+      // 和 `has()`/`get()` 保持一致。
+      inner = this.runEffect(() => fn(this.facade()), `inject(${list.join(',')})`)
     }
     return () => {
+      inner?.()
       this.deactivated.push(list.join(','))
     }
   }
@@ -318,12 +370,11 @@ class MockContext {
 
   readonly slots = {
     inject: (_name: string, fn: () => unknown) => {
-      try {
-        fn()
-      } catch (error) {
-        this.errors.push(`slot inject: ${error instanceof Error ? error.message : String(error)}`)
-      }
-      return () => {}
+      // DSH 自己的插件普遍写成 `slots.inject(name, function* () { yield slots.register(…) })`：
+      // 回调是个生成器，必须执行到底才能观测到 register；返回值里的 disposer 也归
+      // 这个 inject。
+      const inner = this.runEffect(fn, 'slot inject')
+      return () => inner?.()
     },
     register: (def: { name?: string }, _component?: unknown) =>
       this.add('ui', def?.name ?? 'anonymous', () => {}),
@@ -400,18 +451,129 @@ export function emptyLedger(): EffectLedger {
   }
 }
 
+export interface MultiSimulationResult {
+  ledger: EffectLedger
+  perPlugin: Array<{
+    name: string
+    applied: boolean
+    error?: string
+    loadTimeMs: number
+  }>
+  /** 每个插件在 apply() 期间观测到的能力访问。 */
+  capabilities: Record<string, Capability[]>
+}
+
+/**
+ * 在一个共享的模拟 Cordis 上下文里依次执行多个插件的 apply()。
+ *
+ * 与逐个 `simulatePlugin` 再合并相比，共享上下文能观测到**跨插件**的注册冲突
+ * （同一个 tool/service/command/ui 名被两个插件注册），这正是 compose 的核心。
+ * 注意：mock 只覆盖注册面，不覆盖真实 fiber 生命周期与版本行为——最终判定
+ * 仍以 real 模式为准（外部 runner 是法官）。
+ */
+export async function simulatePlugins(
+  analyses: PluginAnalysis[],
+  options: { config?: unknown } = {},
+): Promise<MultiSimulationResult> {
+  const ctx = new MockContext('compose')
+  const perPlugin: MultiSimulationResult['perPlugin'] = []
+  const capabilities: Record<string, Capability[]> = {}
+  const aliases = buildHostAliases(hostRoots())
+  const totalStart = performance.now()
+
+  // 观测钩子覆盖所有插件的 apply()；按当前执行的插件归属。
+  let current: { name: string; entries: Array<[CapabilityKind, string]> } | undefined
+  const restoreCapabilities = installCapabilityHooks((kind, target) => {
+    current?.entries.push([kind, target])
+  })
+
+  try {
+    for (const analysis of analyses) {
+      const name = analysis.manifest.name
+      if (!analysis.entry) {
+        perPlugin.push({ name, applied: false, error: 'no entry file', loadTimeMs: 0 })
+        capabilities[name] = []
+        continue
+      }
+
+      ctx.pluginId = name
+      current = { name, entries: [] }
+      const start = performance.now()
+      let applied = false
+      let error: string | undefined
+      const hooks = registerHostHooks(aliases)
+      try {
+        const jiti = createJiti(import.meta.url, {
+          interopDefault: true,
+          moduleCache: false,
+          fsCache: false,
+          ...(Object.keys(aliases).length ? { alias: aliases } : {}),
+        })
+        try {
+          const mod = (await jiti.import(analysis.entry)) as Record<string, unknown>
+          const apply =
+            typeof mod.apply === 'function'
+              ? mod.apply
+              : typeof (mod.default as Record<string, unknown> | undefined)?.apply === 'function'
+                ? ((mod.default as Record<string, unknown>).apply as (...args: unknown[]) => unknown)
+                : typeof mod.default === 'function'
+                  ? (mod.default as (...args: unknown[]) => unknown)
+                  : undefined
+
+          if (!apply) {
+            error = 'module does not export apply()'
+          } else {
+            await apply(ctx.facade(), options.config)
+            applied = true
+          }
+        } finally {
+          hooks?.deregister()
+        }
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err)
+      }
+
+      perPlugin.push({
+        name,
+        applied,
+        ...(error ? { error } : {}),
+        loadTimeMs: performance.now() - start,
+      })
+      capabilities[name] = mergeCapabilities(current.entries)
+      current = undefined
+    }
+
+    const loadTimeMs = performance.now() - totalStart
+    const unloadStart = performance.now()
+    ctx.disposeAll()
+    const unloadTimeMs = performance.now() - unloadStart
+
+    return {
+      ledger: ctx.ledger(loadTimeMs, unloadTimeMs),
+      perPlugin,
+      capabilities,
+    }
+  } finally {
+    restoreCapabilities()
+  }
+}
+
 export async function simulatePlugin(
   analysis: PluginAnalysis,
   options: { config?: unknown } = {},
 ): Promise<SimulationResult> {
   if (!analysis.entry) {
-    return { applied: false, error: 'no entry file', ledger: emptyLedger() }
+    return { applied: false, error: 'no entry file', ledger: emptyLedger(), capabilities: [] }
   }
 
   const ctx = new MockContext(analysis.manifest.name)
   const start = performance.now()
   let applied = false
   let error: string | undefined
+  const capabilityEntries: Array<[CapabilityKind, string]> = []
+  const restoreCapabilities = installCapabilityHooks((kind, target) => {
+    capabilityEntries.push([kind, target])
+  })
 
   try {
     const aliases = buildHostAliases(hostRoots())
@@ -448,12 +610,17 @@ export async function simulatePlugin(
 
   const loadTimeMs = performance.now() - start
   const unloadStart = performance.now()
-  ctx.disposeAll()
+  try {
+    ctx.disposeAll()
+  } finally {
+    restoreCapabilities()
+  }
   const unloadTimeMs = performance.now() - unloadStart
 
   return {
     applied,
     error,
     ledger: ctx.ledger(loadTimeMs, unloadTimeMs),
+    capabilities: mergeCapabilities(capabilityEntries),
   }
 }

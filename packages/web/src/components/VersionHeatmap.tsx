@@ -31,10 +31,12 @@ export default function VersionHeatmap({
               'rounded-full px-1.5 py-0.5 text-[9px] font-semibold',
               state === 'pass' && 'bg-[var(--ok-bg)] text-[var(--ok-fg)]',
               state === 'fail' && 'bg-[var(--bad-bg)] text-[var(--bad-fg)]',
+              state === 'blocked' && 'bg-[var(--warn-bg)] text-[var(--warn-fg)]',
+              state === 'incompatible' && 'bg-[var(--neutral-bg)] text-[var(--neutral-fg)]',
               state === 'untested' && 'bg-[var(--neutral-bg)] text-[var(--neutral-fg)]',
             )}
           >
-            {state === 'pass' ? '加载成功' : state === 'fail' ? '加载失败' : '未测试'}
+            {matrixStateLabel(entry)}
           </span>
         </div>
         {entry ? (
@@ -47,7 +49,9 @@ export default function VersionHeatmap({
                   'mt-2 rounded-lg px-2 py-1.5 text-[10px] leading-relaxed',
                   state === 'blocked'
                     ? 'bg-[var(--warn-bg-soft)] text-[var(--warn-fg)]'
-                    : 'bg-[var(--bad-bg-soft)] text-[var(--bad-fg)]',
+                    : state === 'incompatible'
+                      ? 'bg-[var(--surface-subtle)] text-[var(--text-tertiary)]'
+                      : 'bg-[var(--bad-bg-soft)] text-[var(--bad-fg)]',
                 )}
               >
                 {explainMatrixError(entry)}
@@ -81,6 +85,8 @@ export default function VersionHeatmap({
                     state === 'pass' && 'border-[var(--ok-border)] bg-[var(--ok-bg)]',
                     state === 'fail' && 'border-[var(--bad-border)] bg-[var(--bad-bg)]',
                     state === 'blocked' && 'border-[var(--warn-border)] bg-[var(--warn-bg)]',
+                    state === 'incompatible' &&
+                      'border-[var(--border-strong)] bg-[var(--neutral-bg)]',
                     state === 'untested' &&
                       'border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)]',
                   )}
@@ -112,6 +118,10 @@ export default function VersionHeatmap({
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-[2px] bg-[var(--warn-bg)]" />
             环境不满足
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-[2px] bg-[var(--neutral-bg)]" />
+            声明不兼容
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-[2px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)]" />

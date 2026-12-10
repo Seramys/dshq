@@ -39,6 +39,25 @@ describe('doctor', () => {
     expect(result.report.badge).toBe('clean')
   })
 
+  it('marks versions outside engines.dsh as incompatible instead of failed', async () => {
+    // clean-plugin 声明 engines.dsh >=0.2.0：0.1.0 在声明面就被排除，
+    // 不该算“加载失败”，也不该压兼容性分。
+    const result = await doctor({
+      pluginDir: example('clean-plugin'),
+      allowUntested: true,
+      matrixVersions: ['0.2.0', '0.1.0'],
+    })
+    const outside = result.report.matrix?.find((entry) => entry.dshVersion === '0.1.0')
+    expect(outside?.incompatible).toBe(true)
+    expect(outside?.loaded).toBe(false)
+    expect(
+      result.findings.some(
+        (item) => item.ruleId === 'compat/dsh-version' && item.severity === 'error',
+      ),
+    ).toBe(false)
+    expect(result.report.dimensions?.compatibility).toBe(100)
+  })
+
   it('stubs host services instead of crashing on ctx.web', async () => {
     const result = await doctor({ pluginDir: example('host-service-plugin'), allowUntested: true })
     expect(result.findings.some((item) => item.ruleId === 'runtime/load')).toBe(false)

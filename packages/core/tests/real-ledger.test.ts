@@ -69,7 +69,7 @@ describe('buildRealLedger', () => {
     expect(late?.evidenceStrength).toBe('observed')
   })
 
-  it('does not treat repeated generic plugin/event labels as duplicates', () => {
+  it('does not treat repeated labels as duplicates (real labels carry no arguments)', () => {
     const events: DshEvent[] = [
       { type: 'probe/load', t: 1000, data: { target: 'demo' } },
       {
@@ -83,8 +83,8 @@ describe('buildRealLedger', () => {
             'ctx.plugin()',
             'ctx.on("demo/ping")',
             'ctx.on("demo/ping")',
-            'tools.register("a")',
-            'tools.register("a")',
+            'tools.register()',
+            'tools.register()',
           ],
         },
       },
@@ -96,7 +96,11 @@ describe('buildRealLedger', () => {
       { type: 'process/exit', t: 2100, data: {} },
     ]
     const ledger = buildRealLedger(events, 'demo', 1800)
-    expect(ledger.duplicateRegistrations).toEqual(['tools.register("a")'])
+    // DSH 的 effect 标签是 `tools.register()`，不带工具名——注册两个不同工具
+    // 也会得到两个相同标签。同名撞车由 DSH 自己抛 already registered 并让
+    // 激活失败（errors 已覆盖），所以真实模式必须放弃标签级重复判定；
+    // 能看到注册名的 mock 模式仍保留这条规则。
+    expect(ledger.duplicateRegistrations).toEqual([])
   })
 
   it('reports a failed activation', () => {

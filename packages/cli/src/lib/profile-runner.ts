@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -143,6 +144,8 @@ export class ProfileRunner {
   private readonly logger: NonNullable<ProfileRunnerOptions['logger']>
   private matrixVersions: string[]
   private versionsConfigured: boolean
+  /** 用户在运行弹窗里显式选择的执行环境；只影响该次运行。 */
+  private runIsolation?: 'auto' | 'docker' | 'wsl' | 'best-effort' | 'sandbox'
 
   private profileDir = ''
   private plugins: ScanPlugin[] = []
@@ -279,6 +282,16 @@ export class ProfileRunner {
       versions?: unknown
       plugin?: unknown
       scenarios?: unknown
+      isolation?: unknown
+    }
+    if (
+      request.isolation === 'auto' ||
+      request.isolation === 'docker' ||
+      request.isolation === 'wsl' ||
+      request.isolation === 'best-effort' ||
+      request.isolation === 'sandbox'
+    ) {
+      this.runIsolation = request.isolation
     }
     if (request.mode === 'cancel') {
       // 清空排队；正在测的版本会在下一个版本边界停下，避免留下半截 DSH 子进程。
@@ -337,6 +350,8 @@ export class ProfileRunner {
   }
 
   private smartSelection() {
+    // 保持原有分配逻辑不变：当前在用的 + 最新稳定版 + 最近 N 个预发布版。
+    // 这里只负责「选哪些版本」；每个选中的版本都会按精确版本下载对应 DSH 执行。
     return selectSmartVersions(this.availableVersions, {
       current: this.matrixVersions,
       limit: Math.max(3, Math.min(6, this.availableVersions.length)),
@@ -385,6 +400,7 @@ export class ProfileRunner {
             // 手动跑场景只验证场景本身：不重跑版本矩阵，否则每个场景都要装/启动多个 DSH。
             matrixVersions: selected ? undefined : this.matrixVersions,
             allowUntested: true,
+            ...(this.runIsolation ? { isolation: this.runIsolation } : {}),
             ...(selected ? { scenarios: selected } : {}),
           })
           this.matrixProgress = null
@@ -487,13 +503,18 @@ export class ProfileRunner {
    * 读缓存优先；缓存超过 24h 或不存在时后台刷新，不阻塞体检。
    */
   private async loadVersions(): Promise<void> {
+    // 每次都用「这一次拿到的列表」替换，而不是并进历史累积。
+    // 之前用 Set 累积，旧缓存里的 0.0.1-rc.1 之类会永远留在下拉里，
+    // 智能补测还会去测这些早就没意义的版本。
     const merge = (versions: unknown) => {
       if (!Array.isArray(versions)) return
-      const set = new Set(this.availableVersions)
+      const out: string[] = []
       for (const value of versions) {
-        if (typeof value === 'string' && /^[0-9]/.test(value)) set.add(value)
+        if (typeof value === 'string' && /^[0-9]/.test(value) && !out.includes(value)) {
+          out.push(value)
+        }
       }
-      this.availableVersions = [...set]
+      if (out.length) this.availableVersions = out
     }
 
     try {
@@ -501,13 +522,13 @@ export class ProfileRunner {
         at?: number
         versions?: string[]
       }
-      merge(cached.versions)
       if (
         Array.isArray(cached.versions) &&
         cached.versions.length &&
         typeof cached.at === 'number' &&
         Date.now() - cached.at < 24 * 3600 * 1000
       ) {
+        merge(cached.versions)
         return
       }
     } catch {
@@ -548,12 +569,15 @@ export class ProfileRunner {
       if (raw.entries && typeof raw.entries === 'object') {
         let latest = 0
         for (const [name, entry] of Object.entries(raw.entries)) {
-          if (entry?.report && typeof entry.fingerprint === 'string') {
-            this.entries.set(name, entry)
-            if (!this.order.includes(name)) this.order.push(name)
-            const ranAt = Date.parse(entry.ranAt)
-            if (Number.isFinite(ranAt) && ranAt > latest) latest = ranAt
-          }
+          if (!entry?.report || typeof entry.fingerprint !== 'string') continue
+          // 插件目录可能已经被卸载/删除（例如 `file:` 依赖的源 tarball 没了）。
+          // 缓存里的旧报告不能继续当成"这个插件的现状"展示。
+          const dir = entry.report.plugin?.path
+          if (dir && !existsSync(dir)) continue
+          this.entries.set(name, entry)
+          if (!this.order.includes(name)) this.order.push(name)
+          const ranAt = Date.parse(entry.ranAt)
+          if (Number.isFinite(ranAt) && ranAt > latest) latest = ranAt
         }
         if (latest) this.lastRunAt = new Date(latest).toISOString()
       }

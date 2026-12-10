@@ -1,6 +1,7 @@
 import path from 'node:path'
 import pc from 'picocolors'
 import { detectSandbox, doctor, loadScenarios } from '@dshq/core'
+import { resolveIsolation } from '../lib/isolation.js'
 import { printDoctorSummary, printError } from '../lib/output.js'
 import { saveJson } from '../lib/report.js'
 
@@ -24,7 +25,9 @@ export interface DoctorCliOptions {
   scenario?: string
   dshVersion?: string
   sandbox?: boolean
+  isolation?: string
   accept?: string[]
+  profileTemplate?: string
 }
 
 export async function doctorCommand(options: DoctorCliOptions): Promise<void> {
@@ -43,23 +46,20 @@ export async function doctorCommand(options: DoctorCliOptions): Promise<void> {
     if (runtime === 'dsh' && !options.json) {
       console.error(pc.dim('dshq: preparing a real DSH runtime…'))
     }
-    if (options.sandbox && runtime !== 'dsh' && runtime !== 'auto') {
-      console.error(pc.yellow('dshq: --sandbox 需要真实 DSH 运行时（--real 或 --runtime-mode dsh）'))
+    const isolation = resolveIsolation(options)
+    if (isolation !== 'best-effort' && runtime !== 'dsh' && runtime !== 'auto') {
+      console.error(pc.yellow('dshq: --sandbox / --isolation 需要真实 DSH 运行时（--real 或 --runtime-mode dsh）'))
     }
-    // 沙箱能不能用，先查一次再跑。降级发生在跑完才报太晚——不同后端的结果
-    // 不能互相替代，用户需要知道“这次到底跑在哪一层”。
-    if (options.sandbox && (runtime === 'dsh' || runtime === 'auto')) {
-      const availability = await detectSandbox({ timeoutMs: 20_000 })
+    // 显式指定的后端先查一次：不可用就立刻报错，别开始跑才发现。
+    // auto 不预检——适配器本来就要走一遍阶梯，预检会让每次真实运行探测两遍。
+    if ((isolation === 'docker' || isolation === 'wsl') && (runtime === 'dsh' || runtime === 'auto')) {
+      const availability = await detectSandbox({ backend: isolation, timeoutMs: 20_000 })
       if (!availability.available) {
-        console.error(
-          pc.yellow(
-            `dshq: 没有可用的隔离后端，将退回 best-effort：${availability.reason ?? '原因未知'}`,
-          ),
+        throw new Error(
+          `${isolation} 不可用：${availability.reason ?? '原因未知'}。请先启动/安装，或改用 --isolation auto（自动阶梯）或 --isolation best-effort。`,
         )
-        for (const check of availability.checks ?? []) {
-          if (!check.ok) console.error(pc.dim(`  [--] ${check.layer}: ${check.detail}`))
-        }
-      } else if (!options.json) {
+      }
+      if (!options.json) {
         console.error(
           pc.dim(
             `dshq: sandbox ${availability.backend}${
@@ -86,7 +86,14 @@ export async function doctorCommand(options: DoctorCliOptions): Promise<void> {
             .map((value) => value.trim())
             .filter(Boolean)
         : undefined,
-      isolation: options.sandbox ? 'sandbox' : 'best-effort',
+      isolation,
+      profileTemplate: options.profileTemplate as
+        | 'web'
+        | 'headless'
+        | 'acp'
+        | 'sdk'
+        | 'sdk-minimal'
+        | undefined,
       runtime,
       dshBin: options.dshBin,
       dshCommand: options.dshCommand,

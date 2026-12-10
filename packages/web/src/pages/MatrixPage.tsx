@@ -75,10 +75,11 @@ export default function MatrixPage({
     (report.matrix ?? []).map((entry) => ({ report, entry })),
   )
   const blocked = cells.filter(({ entry }) => matrixState(entry) === 'blocked').length
+  const incompatible = cells.filter(({ entry }) => matrixState(entry) === 'incompatible').length
   const failed = cells.filter(({ entry }) => matrixState(entry) === 'fail').length
-  const passed = cells.length - failed - blocked
+  const passed = cells.length - failed - blocked - incompatible
   const coverage = cells.length
-    ? Math.round((passed / Math.max(1, cells.length - blocked)) * 100)
+    ? Math.round((passed / Math.max(1, cells.length - blocked - incompatible)) * 100)
     : 0
 
   return (
@@ -91,8 +92,8 @@ export default function MatrixPage({
         <h1 className="text-[20px] font-semibold tracking-[-.03em]">版本矩阵</h1>
         <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">
           {reports.length} 个插件 × {versions.length} 个 DSH 版本 · 已测 {cells.length} 格 ·{' '}
-          {passed} 通过 · {failed} 失败{blocked ? ` · ${blocked} 环境不满足` : ''} ·{' '}
-          {coverage}% 通过
+          {passed} 通过 · {failed} 失败{blocked ? ` · ${blocked} 环境不满足` : ''}
+          {incompatible ? ` · ${incompatible} 声明不兼容` : ''} · {coverage}% 通过
           {engineStatus?.matrixProgress && (
             <span className="text-[var(--brand-fg)]">
               {' '}
@@ -128,35 +129,84 @@ export default function MatrixPage({
           )}
           {scanning ? '矩阵运行中…' : '运行版本矩阵'}
         </Button>
-        <Button
-          variant="outline"
-          onClick={() => onRunMatrix?.(smartMissing)}
-          disabled={scanning || !smartMissing.length}
-          title={
-            engineStatus?.smartVersionsReason ||
-            '当前版本 + 最新稳定版 + 最近的预发布版（真实安装/启动，每个版本耗时较长）'
+        <HoverCard
+          content={
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium">智能补测</span>
+                <span className="rounded-full bg-[var(--brand-bg)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--brand-fg)]">
+                  {smartMissing.length} 个待测
+                </span>
+              </div>
+              <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--text-tertiary)]">
+                {engineStatus?.smartVersionsReason ||
+                  '当前版本 + 最新稳定版 + 最近的预发布版（真实安装/启动，每个版本耗时较长）'}
+              </p>
+              {smartMissing.length ? (
+                <TooltipRow
+                  label="将补测"
+                  value={<span className="font-mono">{smartMissing.join(' · ')}</span>}
+                />
+              ) : (
+                <div className="mt-2 rounded-lg bg-[var(--surface-subtle)] px-2 py-1.5 text-[10px] text-[var(--text-tertiary)]">
+                  智能清单里的版本都已测过，无需补测。
+                </div>
+              )}
+            </>
           }
         >
-          <Grid3X3 className="h-3.5 w-3.5" />
-          智能补测（{smartMissing.length}）
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => setVersionsInput(missingVersions.join(', '))}
-          disabled={scanning || !missingVersions.length}
-          title="把全部未测试版本填进输入框；只建议在需要全量回归时使用"
+          <Button
+            variant="outline"
+            onClick={() => onRunMatrix?.(smartMissing)}
+            disabled={scanning || !smartMissing.length}
+          >
+            <Grid3X3 className="h-3.5 w-3.5" />
+            智能补测（{smartMissing.length}）
+          </Button>
+        </HoverCard>
+        <HoverCard
+          content={
+            <>
+              <div className="text-[11px] font-medium">全部未测</div>
+              <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--text-tertiary)]">
+                把全部未测试版本填进输入框；只建议在需要全量回归时使用。
+              </p>
+              {missingVersions.length > 0 && (
+                <TooltipRow
+                  label="未测版本"
+                  value={<span className="font-mono">{missingVersions.join(' · ')}</span>}
+                />
+              )}
+            </>
+          }
         >
-          全部未测（{missingVersions.length}）
-        </Button>
-        {scanning && (
           <Button
             variant="ghost"
-            onClick={onCancelScan}
-            disabled={!engineStatus?.queued}
-            title="只清空排队，正在跑的插件会完成"
+            onClick={() => setVersionsInput(missingVersions.join(', '))}
+            disabled={scanning || !missingVersions.length}
           >
-            取消排队
+            全部未测（{missingVersions.length}）
           </Button>
+        </HoverCard>
+        {scanning && (
+          <HoverCard
+            content={
+              <>
+                <div className="text-[11px] font-medium">取消排队</div>
+                <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--text-tertiary)]">
+                  只清空排队，正在跑的插件会完成。
+                </p>
+              </>
+            }
+          >
+            <Button
+              variant="ghost"
+              onClick={onCancelScan}
+              disabled={!engineStatus?.queued}
+            >
+              取消排队
+            </Button>
+          </HoverCard>
         )}
         <div className="flex w-full flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-tertiary)]">
           {scanning ? (
@@ -295,6 +345,8 @@ export default function MatrixPage({
                                       'bg-[var(--bad-bg)] text-[var(--bad-fg)]',
                                     matrixState(entry) === 'blocked' &&
                                       'bg-[var(--warn-bg)] text-[var(--warn-fg)]',
+                                    matrixState(entry) === 'incompatible' &&
+                                      'bg-[var(--neutral-bg)] text-[var(--neutral-fg)]',
                                   )}
                                 >
                                   {matrixStateLabel(entry)}
@@ -312,7 +364,9 @@ export default function MatrixPage({
                                     'mt-2 rounded-lg px-2 py-1.5 text-[10px] leading-relaxed',
                                     matrixState(entry) === 'blocked'
                                       ? 'bg-[var(--warn-bg-soft)] text-[var(--warn-fg)]'
-                                      : 'bg-[var(--bad-bg-soft)] text-[var(--bad-fg)]',
+                                      : matrixState(entry) === 'incompatible'
+                                        ? 'bg-[var(--surface-subtle)] text-[var(--text-tertiary)]'
+                                        : 'bg-[var(--bad-bg-soft)] text-[var(--bad-fg)]',
                                   )}
                                 >
                                   {explainMatrixError(entry)}
@@ -330,6 +384,8 @@ export default function MatrixPage({
                                 'border-[var(--bad-border)] bg-[var(--bad-bg-soft)] text-[var(--bad-fg)] hover:bg-[var(--bad-bg)]',
                               matrixState(entry) === 'blocked' &&
                                 'border-[var(--warn-border)] bg-[var(--warn-bg-soft)] text-[var(--warn-fg)] hover:bg-[var(--warn-bg)]',
+                              matrixState(entry) === 'incompatible' &&
+                                'border-[var(--border-strong)] bg-[var(--neutral-bg)] text-[var(--text-tertiary)]',
                               hover === key && 'scale-[1.03] shadow-card',
                             )}
                           >
@@ -337,7 +393,9 @@ export default function MatrixPage({
                               ? '成功'
                               : matrixState(entry) === 'blocked'
                                 ? '阻塞'
-                                : '失败'}
+                                : matrixState(entry) === 'incompatible'
+                                  ? '不兼容'
+                                  : '失败'}
                           </div>
                         </HoverCard>
                       </td>
@@ -358,6 +416,9 @@ export default function MatrixPage({
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-2 rounded-sm bg-[var(--warn-bg)]" /> 环境不满足
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-sm bg-[var(--neutral-bg)]" /> 声明不兼容
             </span>
             <span className="inline-flex items-center gap-1">
               <Minus className="h-2.5 w-2.5" /> 未测试

@@ -454,5 +454,26 @@ export function apply(ctx) {
     // 没启用 dsh-hmr 时没有这个事件
   }
   ctx.on('dispose', () => write('probe/dispose', { last }))
+  // 服务就绪盘点：等插件树 settle 后，逐个检查插件 inject 的服务是否真的可用。
+  // 闭包只说明「应该有提供者」，这里证明「提供者真的激活了」。
+  const wantedServices = (process.env.DSHQ_WANTED_SERVICES ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+  if (wantedServices.length) {
+    setTimeout(() => {
+      const services = wantedServices.map((name) => {
+        let available = false
+        try {
+          available = Boolean(ctx.get?.(name))
+        } catch {
+          available = false
+        }
+        return { name, available }
+      })
+      write('probe/services', { services })
+    }, 1500)
+  }
+
   process.on('exit', () => write('process/exit', { last }))
 }

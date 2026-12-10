@@ -1,5 +1,6 @@
 import pc from 'picocolors'
 import type {
+  CompositionReport,
   DoctorResult,
   MatrixEntry,
   ProfileBucket,
@@ -79,7 +80,13 @@ export function printScenarioResults(results: ScenarioResult[]): void {
 export function printMatrix(entries: MatrixEntry[]): void {
   console.log('')
   for (const entry of entries) {
-    const status = entry.loaded ? pc.green('loaded') : pc.red('failed')
+    const status = entry.loaded
+      ? pc.green('loaded')
+      : entry.incompatible
+        ? pc.dim('skipped (engines.dsh)')
+        : entry.blocked
+          ? pc.yellow('blocked')
+          : pc.red('failed')
     console.log(`  DSH ${entry.dshVersion.padEnd(10)} ${status}  ${pc.dim(`${entry.node} / ${entry.os}`)}`)
     if (entry.error) console.log(pc.dim(`    ${entry.error}`))
   }
@@ -100,6 +107,149 @@ export function printProfile(buckets: ProfileBucket[]): void {
         `${String(bucket.count).padStart(5)} ${formatMs(bucket.totalMs).padStart(9)} ` +
         `${formatMs(bucket.avgMs).padStart(8)} ${String(bucket.tokens).padStart(8)} ${bucket.cost.toFixed(4).padStart(8)}`,
     )
+  }
+  console.log('')
+}
+
+export function printCompose(report: CompositionReport): void {
+  const verdictColor = (verdict: CompositionReport['verdict']) =>
+    verdict === 'pass'
+      ? pc.green(verdict)
+      : verdict === 'degraded'
+        ? pc.yellow(verdict)
+        : pc.red(verdict)
+
+  console.log('')
+  console.log(
+    `${pc.bold('dshq compose')}  ${report.mode} · ${report.plugins.length} plugins · ${formatMs(
+      report.durationMs,
+    )}`,
+  )
+  console.log(`verdict ${verdictColor(report.verdict)}`)
+  if (report.trust) {
+    const isolation = report.assurance
+      ? ` · isolation ${report.assurance.isolation}${
+          report.assurance.trustBoundary ? ` (${report.assurance.trustBoundary})` : ''
+        }`
+      : ''
+    console.log(pc.dim(`trust    ${report.trust}${isolation}`))
+  }
+  if (report.fallback?.occurred) {
+    console.log(
+      pc.yellow(
+        `fallback ${report.fallback.policy}${report.fallback.reason ? ` · ${report.fallback.reason}` : ''}`,
+      ),
+    )
+  }
+  if (report.target) {
+    console.log(
+      pc.dim(
+        `target   DSH ${report.target.dshVersion} · ${report.target.sandbox ?? report.target.isolation}`,
+      ),
+    )
+    if (report.target.sandboxFallback) {
+      console.log(pc.yellow(`warning  沙箱不可用，已退回 best-effort：${report.target.sandboxFallback}`))
+    }
+  }
+  console.log('')
+
+  for (const plugin of report.plugins) {
+    const state = plugin.blocked
+      ? pc.yellow('blocked')
+      : plugin.applied
+        ? pc.green('ok')
+        : pc.red('failed')
+    console.log(
+      `  ${state}  ${pc.bold(plugin.name)}${plugin.version ? `@${plugin.version}` : ''}` +
+        `  effects ${plugin.records}  leaked ${plugin.leaked}`,
+    )
+    if (plugin.error) console.log(`      ${pc.red(plugin.error)}`)
+    if (plugin.blockedReason) console.log(`      ${pc.yellow(plugin.blockedReason)}`)
+    if (plugin.capabilities.length) {
+      const byKind = new Map<string, number>()
+      for (const capability of plugin.capabilities) {
+        byKind.set(capability.kind, (byKind.get(capability.kind) ?? 0) + capability.count)
+      }
+      const summary = [...byKind]
+        .map(([kind, count]) => `${kind}×${count}`)
+        .join('  ')
+      console.log(`      ${pc.dim(`capabilities: ${summary}`)}`)
+      for (const capability of plugin.capabilities) {
+        if (capability.kind === 'process' || capability.kind === 'net') {
+          console.log(`      ${pc.yellow(`${capability.kind}: ${capability.target}`)}`)
+        }
+      }
+    }
+  }
+
+  if (report.conflicts.length) {
+    console.log('')
+    console.log(pc.bold('conflicts'))
+    for (const conflict of report.conflicts) {
+      console.log(
+        `  ${pc.yellow(conflict.kind)} ${conflict.target}  ← ${conflict.plugins.join(', ')}` +
+          (conflict.evidenceStrength === 'inferred' ? pc.dim(' (inferred)') : ''),
+      )
+    }
+  }
+
+  if (report.failures.length) {
+    console.log('')
+    console.log(pc.bold('failures'))
+    for (const failure of report.failures) {
+      console.log(`  ${pc.red(failure.plugin)}: ${failure.message}`)
+    }
+  }
+
+  if (report.serviceLayers?.length) {
+    const LABEL: Record<string, string> = {
+      'L1-base': '底座已有',
+      'L2-package': '单包',
+      'L3-bundle': 'bundle',
+      'L4-fake': 'fake',
+      missing: '缺失',
+    }
+    console.log('')
+    console.log(pc.bold('服务补齐'))
+    for (const decision of report.serviceLayers) {
+      const label = LABEL[decision.layer] ?? decision.layer
+      const color =
+        decision.layer === 'L1-base' || decision.layer === 'L2-package'
+          ? pc.green
+          : decision.layer === 'L3-bundle'
+            ? pc.yellow
+            : pc.red
+      const target = decision.chosen ? ` ← ${decision.chosen.replace('@deepseek-ai/', '')}` : ''
+      console.log(`  ${decision.service.padEnd(16)} ${color(label)}${target}  ${pc.dim(decision.reason)}`)
+    }
+  }
+
+  if (report.advice?.edges?.length) {
+    console.log('')
+    console.log(pc.bold('冲突图建议'))
+    for (const edge of report.advice.edges.slice(0, 10)) {
+      console.log(`  ${edge.a} ↔ ${edge.b}  ${pc.dim(`${edge.kind}:${edge.target}`)}`)
+    }
+    if (report.advice.drop.length) {
+      console.log(`  保留：${report.advice.keep.join(', ')}`)
+      console.log(`  去掉：${pc.yellow(report.advice.drop.join(', '))}`)
+    } else {
+      console.log(`  整组可以共存（${report.advice.keep.length} 个插件）`)
+    }
+  }
+
+  if (report.minimalFailing?.length) {
+    console.log('')
+    console.log(`minimal failing set: ${report.minimalFailing.join(', ')}`)
+  }
+  if (report.passingSubset?.length) {
+    console.log('')
+    console.log(`passing subset: ${report.passingSubset.join(', ')}`)
+  }
+
+  if (report.notes.length) {
+    console.log('')
+    for (const note of report.notes) console.log(pc.dim(`note: ${note}`))
   }
   console.log('')
 }

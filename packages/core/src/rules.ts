@@ -187,6 +187,25 @@ export const RULES: RuleDefinition[] = [
     },
   },
   {
+    id: 'runtime/unload-unobservable',
+    dimension: 'correctness',
+    evaluate: ({ ledger }) => {
+      if (!ledger.unloadUnobservable) return []
+      return [
+        finding(
+          'runtime/unload-unobservable',
+          'info',
+          '这次用的是常驻服务模板，进程被强制结束前拿不到卸载快照，卸载残留未验证',
+          {
+            target: 'runtime',
+            evidenceStrength: 'inferred',
+            fix: '插件 inject 的服务只有常驻模板才提供；想验证卸载，用 --profile-template sdk 单独跑一次（会缺服务，但能观测 dispose）。',
+          },
+        ),
+      ]
+    },
+  },
+  {
     id: 'runtime/stub-services',
     dimension: 'correctness',
     evaluate: ({ ledger }) => {
@@ -296,7 +315,10 @@ export const RULES: RuleDefinition[] = [
           }),
         ]
       }
-      const realFailures = matrix.filter((entry) => !entry.loaded && !entry.blocked)
+      const incompatible = matrix.filter((entry) => entry.incompatible)
+      const realFailures = matrix.filter(
+        (entry) => !entry.loaded && !entry.blocked && !entry.incompatible,
+      )
       const blocked = matrix.filter((entry) => entry.blocked)
       const findings = realFailures.map((entry) =>
         finding('compat/dsh-version', 'error', `DSH ${entry.dshVersion} 加载失败`, {
@@ -319,7 +341,22 @@ export const RULES: RuleDefinition[] = [
           ),
         )
       }
-      if (!realFailures.length && !blocked.length) return []
+      if (incompatible.length) {
+        findings.push(
+          finding(
+            'compat/dsh-version',
+            'info',
+            `${incompatible.length} 个 DSH 版本在插件声明的 engines.dsh 范围外，未运行`,
+            {
+              target: 'matrix',
+              evidenceStrength: 'inferred',
+              evidence: incompatible.map((entry) => `${entry.dshVersion} (${entry.engineRange})`),
+              fix: '如需支持这些版本，放宽 engines 范围并做适配。',
+            },
+          ),
+        )
+      }
+      if (!realFailures.length && !blocked.length && !incompatible.length) return []
       return findings
     },
   },
@@ -397,6 +434,29 @@ export const RULES: RuleDefinition[] = [
         )
       }
       return out
+    },
+  },
+  {
+    id: 'security/env-access',
+    dimension: 'security',
+    evaluate: ({ analysis, options }) => {
+      const reads = analysis.envReads ?? []
+      if (!reads.length) return []
+      return [
+        finding(
+          'security/env-access',
+          options.allowNetwork ? 'info' : 'warn',
+          `插件读取 ${reads.length} 个环境变量：${reads.slice(0, 5).join('、')}${
+            reads.length > 5 ? ' 等' : ''
+          }`,
+          {
+            target: 'environment',
+            evidenceStrength: 'inferred',
+            evidence: reads.join(', '),
+            fix: '确认只读取必要变量；不要在插件里读取 API key / token。',
+          },
+        ),
+      ]
     },
   },
   {

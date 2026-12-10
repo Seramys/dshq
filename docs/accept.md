@@ -51,7 +51,7 @@ dshq doctor --plugin . --accept perf/load-time-budget
 CI 里也可以：
 
 ```yaml
-- uses: Seramys/dshq@v1
+- uses: Seramys/dshq@v2
   with:
     accept: "security/no-unsafe-spawn:lib/agy.js,perf/load-time-budget"
 ```

@@ -50,6 +50,35 @@ export const PluginGraphSchema = z.object({
 })
 export type PluginGraph = z.infer<typeof PluginGraphSchema>
 
+/**
+ * DSH 自带的 profile 模板（`dsh --from-default-profile <name>`）。
+ *
+ * 差别在装哪些官方 bundle，进而决定提供哪些宿主服务：
+ *
+ * | 模板 | 额外 bundle | 主要服务 |
+ * | --- | --- | --- |
+ * | `web` | dsh-web-app | webServer / webApp / webStartup + 整套 UI 与 API 控制器 |
+ * | `headless` | dsh-headless | headlessStartup |
+ * | `acp` | dsh-acp-app | acpAppStartup |
+ * | `sdk` | dsh-sdk-app | sdkAppStartup、stdio JSON-RPC |
+ * | `sdk-minimal` | dsh-sdk-minimal | 最少依赖 |
+ *
+ * 插件 inject 的服务不在模板里就会永远 pending。`web` 覆盖最广，默认用它。
+ */
+export type ProfileTemplate = 'web' | 'headless' | 'acp' | 'sdk' | 'sdk-minimal'
+
+/** 执行环境：自动阶梯 / 指定容器 / 指定 WSL / 尽力隔离 / 明确不隔离。 */
+export type IsolationMode =
+  | 'auto'
+  | 'docker'
+  | 'wsl'
+  | 'best-effort'
+  | 'sandbox'
+  | 'none'
+
+/** 插件来源信任级别。T0 本地；T1 远程已审阅；T2 远程未审阅（P0 只区分 local/remote）。 */
+export type TrustLevel = 'local' | 'remote'
+
 /* ------------------------------------------------------------------ *
  * Effects
  * ------------------------------------------------------------------ */
@@ -99,6 +128,11 @@ export interface EffectLedger {
    * 这时既不能说通过，也不能说插件有问题——按“未验证”处理。
    */
   hmrInconclusive?: boolean
+  /**
+   * 卸载没观测到。用非 sdk 模板时 DSH 是常驻进程，kill 之前拿不到 dispose
+   * 快照——这不等于插件没泄漏，只等于没测到。
+   */
+  unloadUnobservable?: boolean
   /** file = 真实模块文件变更；restart = 同模块 fiber restart 冒烟。 */
   hmrMode?: 'restart' | 'file'
   /** 插件实现了 dshq:state 契约时，热重载前后的业务状态是否一致。 */
@@ -221,6 +255,10 @@ export const MatrixEntrySchema = z.object({
   loaded: z.boolean(),
   /** 因测试 profile 缺少宿主服务而无法激活；不是插件兼容性缺陷。 */
   blocked: z.boolean().optional(),
+  /** 该版本不满足插件声明的 engines.dsh；未尝试加载，不算失败。 */
+  incompatible: z.boolean().optional(),
+  /** 不兼容时插件声明的引擎范围，便于界面上解释原因。 */
+  engineRange: z.string().optional(),
   findings: z.array(FindingSchema).default([]),
   error: z.string().optional(),
   testedAt: z.string().optional(),
@@ -255,7 +293,7 @@ export const ReportSchema = z.object({
    * 真实模式下实际生效的后端。`isolation` 只说明“有没有隔离”，
    * 这里说明“用的是哪一层”，避免以为在跑 Docker 实际降级到了 WSL。
    */
-  isolationBackend: z.enum(['docker', 'podman', 'wsl', 'bwrap', 'best-effort']).optional(),
+  isolationBackend: z.enum(['docker', 'podman', 'wsl', 'bwrap', 'best-effort', 'none']).optional(),
   /** `mock` = Cordis-shaped simulator; `dsh` = a real @deepseek-ai/dsh process. */
   runtime: z.enum(['mock', 'dsh']).default('mock'),
   score: z.number(),
@@ -359,6 +397,8 @@ export interface PluginAnalysis {
   }
   spawns: SpawnSite[]
   leakRisks: LeakRisk[]
+  /** 静态扫描到的 process.env 读取（只记录键名）。 */
+  envReads?: string[]
   usedServices: string[]
   /** The plugin's own `export const name = '…'`, which is what Cordis uses as the fiber name. */
   pluginName?: string
@@ -369,13 +409,32 @@ export interface PluginAnalysis {
 export interface DoctorOptions {
   pluginDir: string
   profile?: string
+  /**
+   * 真实模式用哪个 DSH profile 模板建测试 profile。
+   *
+   * DSH 自带 5 个模板，提供的宿主服务差别很大：`sdk` 只有 stdio JSON-RPC，
+   * 没有 `webServer`；插件只要 inject 了 `webServer` 就会永远停在 pending，
+   * 场景也跟着跑不了。默认用 `web`（最全），必要时可以退到 `sdk`。
+   */
+  profileTemplate?: ProfileTemplate
   strict?: boolean
   allowNetwork?: boolean
   skipRuntime?: boolean
   dshVersion?: string
   scenarios?: Scenario[]
   matrixVersions?: string[]
-  isolation?: 'best-effort' | 'sandbox'
+  /**
+   * 隔离方式。`auto` 按 Docker/Podman → WSL2 → 尽力隔离的阶梯自动选择；
+   * `docker` / `wsl` 是用户显式选择，缺后端时直接报错，不静默降级；
+   * `best-effort` 不启用沙箱。`sandbox` 是旧名，等价于 `auto`。
+   */
+  isolation?: IsolationMode
+  /** 要求必须有隔离后端；不可用时抛 IsolationRefusedError（远程源用）。 */
+  requireIsolation?: boolean
+  /** 按插件 inject 自动求服务闭包并追加 provider 行。 */
+  resolveServices?: boolean
+  /** 直接指定闭包结果（已算好时传入，避免重复扫描）。 */
+  serviceClosure?: import('./service-index.js').ServiceClosure
   allowUntested?: boolean
   /** mock (default) or a real DSH process. `auto` uses a real DSH if one is already available. */
   runtime?: 'auto' | 'mock' | 'dsh'
@@ -394,7 +453,7 @@ export interface DoctorOptions {
   /** 命令行临时豁免，形如 `rule:target`；与 dshq.config.json 的 accept 同一套匹配。 */
   accept?: string[]
   /** 真实模式实际使用的隔离后端；未使用真实模式时为空。 */
-  isolationBackend?: 'docker' | 'podman' | 'wsl' | 'bwrap' | 'best-effort'
+  isolationBackend?: 'docker' | 'podman' | 'wsl' | 'bwrap' | 'best-effort' | 'none'
 }
 
 export interface DoctorResult {
@@ -404,4 +463,290 @@ export interface DoctorResult {
   /** 被 dshq.config.json / --accept 声明掉的发现，不计分但保留在报告里。 */
   accepted: Finding[]
   report: Report
+}
+
+/* ------------------------------------------------------------------ *
+ * Composition (dshq compose)
+ * ------------------------------------------------------------------ */
+
+export const CompositionVerdictSchema = z.enum(['pass', 'conflict', 'broken', 'degraded'])
+export type CompositionVerdict = z.infer<typeof CompositionVerdictSchema>
+
+export const CompositionConflictKindSchema = z.enum([
+  'tool',
+  'service',
+  'command',
+  'ui',
+  'event',
+  'package',
+])
+export type CompositionConflictKind = z.infer<typeof CompositionConflictKindSchema>
+
+export const CompositionConflictSchema = z.object({
+  kind: CompositionConflictKindSchema,
+  target: z.string(),
+  /** 声明/注册了同一个 target 的插件（按 manifest name）。 */
+  plugins: z.array(z.string()),
+  evidenceStrength: z.enum(['observed', 'inferred']).default('observed'),
+})
+export type CompositionConflict = z.infer<typeof CompositionConflictSchema>
+
+export const CapabilityKindSchema = z.enum(['fs', 'net', 'process', 'env'])
+export type CapabilityKindName = z.infer<typeof CapabilityKindSchema>
+
+export const CapabilitySchema = z.object({
+  kind: CapabilityKindSchema,
+  target: z.string(),
+  count: z.number().default(1),
+})
+export type CapabilityInfo = z.infer<typeof CapabilitySchema>
+
+export const CompositionPluginSchema = z.object({
+  name: z.string(),
+  version: z.string().optional(),
+  dir: z.string(),
+  /** 是否成功执行 apply()；static 模式恒为 true（只做声明分析）。 */
+  applied: z.boolean().default(true),
+  /** 测试 profile 缺宿主服务 / 提前结束导致的未验证：不是失败。 */
+  blocked: z.boolean().default(false),
+  blockedReason: z.string().optional(),
+  error: z.string().optional(),
+  loadTimeMs: z.number().default(0),
+  records: z.number().default(0),
+  leaked: z.number().default(0),
+  /** 能力台账：static 为 inferred（声明面），mock 为 observed；real 暂不观测。 */
+  capabilities: z.array(CapabilitySchema).default([]),
+})
+export type CompositionPlugin = z.infer<typeof CompositionPluginSchema>
+
+/** 单个 DSH 版本上的组合测试结果。 */
+export const CompositionVersionResultSchema = z.object({
+  /** 用户原始输入（tag / range / exact）。 */
+  requested: z.string(),
+  /** 解析后的精确版本。 */
+  dshVersion: z.string(),
+  source: z.enum(['exact', 'tag', 'range', 'current']),
+  verdict: CompositionVerdictSchema,
+  /** 该版本上插件的声明兼容性；不满足 engines 时整格为 incompatible。 */
+  incompatible: z.boolean().default(false),
+  engineRange: z.string().optional(),
+  node: z.string().optional(),
+  nodeSource: z.string().optional(),
+  dshEnginesNode: z.string().optional(),
+  durationMs: z.number().default(0),
+  conflicts: z.array(CompositionConflictSchema).default([]),
+  failures: z.array(z.object({ plugin: z.string(), message: z.string() })).default([]),
+  plugins: z.array(CompositionPluginSchema).default([]),
+  /** 该版本运行时的说明（服务闭包、blocked、降级等）。 */
+  notes: z.array(z.string()).default([]),
+  /** 该版本结果来自缓存。 */
+  reused: z.boolean().optional(),
+})
+export type CompositionVersionResult = z.infer<typeof CompositionVersionResultSchema>
+
+export const CompositionReportSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  createdAt: z.string(),
+  mode: z.enum(['static', 'mock', 'real']),
+  verdict: CompositionVerdictSchema,
+  /** 用户请求的 DSH 版本（原话）。 */
+  requested: z.array(z.string()).optional(),
+  /** 矩阵模式：每个版本一格。单版本时为空，结果在顶层。 */
+  versions: z.array(CompositionVersionResultSchema).optional(),
+  /** 结果来自缓存（插件内容、DSH 版本与隔离后端均未变化）。 */
+  reused: z.boolean().optional(),
+  /** 服务补齐的逐项决策：L1 底座 / L2 单包 / L3 bundle / L4 fake。 */
+  serviceLayers: z
+    .array(
+      z.object({
+        service: z.string(),
+        layer: z.enum(['L1-base', 'L2-package', 'L3-bundle', 'L4-fake', 'missing']),
+        chosen: z.string().optional(),
+        reason: z.string(),
+        alternatives: z.array(z.string()).optional(),
+      }),
+    )
+    .optional(),
+  /** 冲突图建议：保留集 / 去掉集 / 成对约束。 */
+  advice: z
+    .object({
+      keep: z.array(z.string()),
+      drop: z.array(z.string()),
+      edges: z.array(
+        z.object({
+          a: z.string(),
+          b: z.string(),
+          kind: z.string(),
+          target: z.string(),
+        }),
+      ),
+      components: z.array(z.array(z.string())),
+    })
+    .optional(),
+  /** 可复现清单：输入、环境、策略快照。 */
+  reproduce: z
+    .object({
+      dshqVersion: z.string(),
+      sources: z.array(
+        z.object({
+          spec: z.string(),
+          kind: z.enum(['dir', 'npm', 'git', 'tarball']),
+          digest: z.string(),
+          trust: z.string().optional(),
+        }),
+      ),
+      dshVersions: z.array(z.string()),
+      mode: z.string(),
+      isolation: z.string().optional(),
+      allowNetwork: z.boolean().optional(),
+      policy: z.record(z.unknown()).optional(),
+      environment: z.object({
+        os: z.string(),
+        arch: z.string(),
+        node: z.string(),
+        dshq: z.string(),
+        dshVersions: z.array(z.string()),
+        isolation: z.string().optional(),
+        imageDigest: z.string().optional(),
+      }),
+      command: z.string(),
+    })
+    .optional(),
+  /** 报告内容哈希（sha256），用于第三方校验未被篡改。 */
+  hash: z.string().optional(),
+  /** 矩阵聚合结论。 */
+  aggregate: z
+    .object({
+      tested: z.number(),
+      passed: z.number(),
+      failed: z.number(),
+      incompatible: z.number(),
+      firstBadVersion: z.string().optional(),
+      skipped: z.array(z.string()).optional(),
+    })
+    .optional(),
+  /** 输入来源的信任级别；remote 时 mock/real 默认必须沙箱。 */
+  trust: z.enum(['local', 'remote']).optional(),
+  /** 信任分级：T0 本地 / T1 已审阅 / T2 未审阅。 */
+  trustGrade: z.enum(['T0', 'T1', 'T2']).optional(),
+  /** 企业策略评估结果（--policy）。 */
+  policy: z
+    .object({
+      passed: z.boolean(),
+      passRate: z.number(),
+      violations: z.array(
+        z.object({
+          rule: z.string(),
+          message: z.string(),
+          severity: z.enum(['error', 'warn']),
+        }),
+      ),
+    })
+    .optional(),
+  /** 实际隔离保证（供 CI 拒绝宿主执行）。 */
+  assurance: z
+    .object({
+      isolation: z.enum(['sandboxed', 'host', 'in-process', 'none']),
+      trustBoundary: z.enum(['container', 'vm', 'namespace', 'none']).optional(),
+    })
+    .optional(),
+  /** 隔离降级记录；远程源只允许 refuse 或用户显式 override。 */
+  fallback: z
+    .object({
+      occurred: z.boolean(),
+      policy: z.enum(['refuse', 'user-override', 'backend-fallback']),
+      reason: z.string().optional(),
+      confirmed: z.boolean().default(false),
+    })
+    .optional(),
+  plugins: z.array(CompositionPluginSchema).default([]),
+  conflicts: z.array(CompositionConflictSchema).default([]),
+  failures: z
+    .array(z.object({ plugin: z.string(), message: z.string() }))
+    .default([]),
+  /** 实际执行环境（real 模式）：用了哪个 DSH 版本、什么隔离方式。 */
+  target: z
+    .object({
+      dshVersion: z.string(),
+      isolation: z.string(),
+      sandbox: z.string().optional(),
+      sandboxFallback: z.string().optional(),
+      node: z.string().optional(),
+      nodeSource: z.string().optional(),
+      dshEnginesNode: z.string().optional(),
+    })
+    .optional(),
+  /** 最小失败组合（只有当整组失败且开启 minimize 时才有）。 */
+  minimalFailing: z.array(z.string()).optional(),
+  /** 按输入顺序贪心得到的可用子集（开启 grow 时才有）。 */
+  passingSubset: z.array(z.string()).optional(),
+  notes: z.array(z.string()).default([]),
+  durationMs: z.number().default(0),
+})
+export type CompositionReport = z.infer<typeof CompositionReportSchema>
+
+export interface ComposeOptions {
+  mode?: 'static' | 'mock' | 'real'
+  /** 输入来源信任级别；remote 时 mock/real 默认必须沙箱（P0）。 */
+  trust?: TrustLevel
+  /** 显式允许远程源在宿主执行（用户已确认风险）。 */
+  allowDegraded?: boolean
+  /**
+   * 要测试的 DSH 版本（用户显式选择）。tag / range 会先解析成精确版本。
+   * 给了多个就是矩阵；不给则用 dsh.dshVersion（兼容旧用法）。
+   */
+  dshVersions?: string[]
+  /** 每个版本结束时回调，用于 CLI 显示进度。 */
+  onVersion?: (info: {
+    index: number
+    total: number
+    requested: string
+    dshVersion: string
+  }) => void
+  /** 对失败组合做删减收敛，得到不可再减的失败子集。mock 默认开启，real 需显式开启。 */
+  minimize?: boolean
+  /** 贪心求一个通过组合（最小可用集）。默认关闭。 */
+  grow?: boolean
+  /** 单次组合测试的超时（real 模式）。 */
+  timeoutMs?: number
+  /** 传给真实 DSH 的运行参数（与 doctor 共用）。 */
+  dsh?: Pick<
+    DoctorOptions,
+    | 'profile'
+    | 'allowNetwork'
+    | 'dshBin'
+    | 'dshCommand'
+    | 'dshCacheDir'
+    | 'keepTemp'
+    | 'isolation'
+    | 'dshVersion'
+  >
+  /** 报告来源快照（spec + 内容摘要），由 CLI 在解析来源后传入。 */
+  sourceSnapshots?: Array<{
+    spec: string
+    kind: 'dir' | 'npm' | 'git' | 'tarball'
+    digest: string
+    trust?: string
+  }>
+  /** 生成报告时的命令行（不含 token）。 */
+  commandLine?: string
+  /** 执行前能力预检用的策略；命中禁止能力直接拒绝启动。 */
+  preflightPolicy?: {
+    forbidCapabilities?: Array<'fs' | 'net' | 'process' | 'env'>
+  }
+  /** 大组合分批：每批最多 N 个插件，各批独立执行后合并冲突。 */
+  chunk?: number
+  /** 矩阵模式并行版本数（默认 1；只对已安装的版本并行）。 */
+  concurrency?: number
+  /** 结果缓存：命中的组合直接复用上次报告（默认开启）。 */
+  cache?: boolean
+  /** 缓存目录；默认 ~/.dshq/cache/compose。 */
+  cacheDir?: string
+  /** 进度回调，用于 CLI 显示。 */
+  onStep?: (info: { phase: string; detail: string; index?: number; total?: number }) => void
+}
+
+export interface CompositionResult {
+  report: CompositionReport
+  ledgers: Record<string, EffectLedger>
 }

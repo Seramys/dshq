@@ -29,6 +29,33 @@ describe('analyzePlugin', () => {
   })
 })
 
+describe('spawn detection', () => {
+  it('recognizes execSync / spawnSync as process spawns', async () => {
+    const { mkdtemp, writeFile } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const path = await import('node:path')
+    const dir = await mkdtemp(path.join(tmpdir(), 'dshq-spawn-sync-'))
+    await writeFile(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'spawn-sync-fixture', main: 'index.js' }),
+      'utf8',
+    )
+    await writeFile(
+      path.join(dir, 'index.js'),
+      [
+        `import { execSync } from 'node:child_process'`,
+        `export function apply(ctx) {`,
+        `  execSync('whoami')`,
+        `  ctx.tools.register({ name: 'x' })`,
+        `}`,
+      ].join('\n'),
+      'utf8',
+    )
+    const analysis = await analyzePlugin(dir)
+    expect(analysis.spawns.some((site) => /execSync/.test(site.snippet))).toBe(true)
+  })
+})
+
 describe('scanPluginName with minified bundles', () => {
   it('reads the local binding behind `X as name`', async () => {
     const { analyzePlugin } = await import('../src/analyze.js')

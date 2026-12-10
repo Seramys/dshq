@@ -1,0 +1,25 @@
+name: dshq compose
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Compose (static)
+        run: npx @dshq/cli compose ./plugins/alpha ./plugins/beta ./plugins/gamma --mode static --check --policy dshq.policy.json
+      - name: Compose (mock)
+        run: npx @dshq/cli compose ./plugins/alpha ./plugins/beta ./plugins/gamma --mode mock --out compose.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dshq-compose
+          path: compose.json
+          if-no-files-found: warn

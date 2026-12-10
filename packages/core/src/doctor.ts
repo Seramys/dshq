@@ -7,6 +7,7 @@ import { buildReport } from './report.js'
 import { runRules } from './rules.js'
 import { runScenarios } from './scenario.js'
 import type {
+  CapabilityInfo,
   DoctorOptions,
   DoctorResult,
   EffectLedger,
@@ -17,8 +18,21 @@ import type {
 } from './types.js'
 import { nodeVersion, osName } from './utils.js'
 
+/** DSH 自身装坏/起不来（而非插件缺陷）的典型错误。 */
+function dshEnvironmentFailure(message: string): boolean {
+  return /does not provide an export|SyntaxError|Cannot find module|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ERR_REQUIRE_ESM|dump-config failed|沙箱准备失败|ERR_PNPM_PEER_DEP_ISSUES|unmet peer|peer dep|ERESOLVE|allow-version|peerDependencies/i.test(
+    message,
+  )
+}
+
 function engineOk(analysis: PluginAnalysis, version: string): { ok: boolean; range?: string } {
-  const range = analysis.manifest.engines?.dsh
+  // 版本范围可能写在顶层 `engines.dsh`，也可能写在 DSH 自己的 `dsh.engines.dsh`
+  // （dsh plugin add 认的是后者）。只读顶层会漏判，把明确不兼容的插件放行，
+  // 最后被 DSH 自己的 allow-version 拦下，报成“运行失败”而不是“不满足范围”。
+  const manifest = analysis.manifest as Record<string, any>
+  const range =
+    manifest.engines?.dsh ??
+    (manifest.dsh && typeof manifest.dsh === 'object' ? manifest.dsh.engines?.dsh : undefined)
   if (!range) return { ok: true }
   try {
     // DSH 的版本号都是预发布版（0.2.2-rc.5 等），semver 默认不会把预发布版
@@ -49,12 +63,16 @@ export async function runMatrix(
         os: osName(),
         testedAt,
         loaded: false,
+        // 声明面不兼容：插件自己就没打算在这个版本上跑，根本没尝试加载。
+        // 记成 error 会把它当“加载失败”扣兼容性分，和 compose 的 incompatible 也不一致。
+        incompatible: true,
+        engineRange: engine.range,
         findings: [
           {
             ruleId: 'compat/dsh-version',
-            severity: 'error',
-            evidenceStrength: 'observed',
-            message: `DSH ${version} 不满足 engines.dsh "${engine.range}"`,
+            severity: 'info',
+            evidenceStrength: 'inferred',
+            message: `DSH ${version} 不在插件声明的 engines.dsh "${engine.range}" 内，未尝试加载`,
             target: version,
             fix: '放宽 engines 范围，或适配目标版本。',
           },
@@ -66,30 +84,53 @@ export async function runMatrix(
     if (options.runtime === 'dsh') {
       try {
         const real = await runRealDsh(analysis, { ...options, dshVersion: version })
-        const blocked = real.ledger.errors.some((message) =>
-          /waiting for service|did not activate/i.test(message),
-        )
+        const environmentFailure =
+          real.ledger.errors.length > 0 && real.ledger.errors.every(dshEnvironmentFailure)
+        const blocked =
+          environmentFailure ||
+          real.ledger.errors.some((message) => /waiting for service|did not activate/i.test(message))
         const loaded =
           !blocked && real.ledger.activated.length > 0 && real.ledger.errors.length === 0
         entries.push({
           dshVersion: version,
-          node: nodeVersion(),
-          os: osName(),
+          // 沙箱里跑的就是沙箱环境，报告不能写宿主的 node/os。
+          node: real.sandboxNode ?? nodeVersion(),
+          os: real.isolationBackend && real.isolationBackend !== 'best-effort' ? 'linux' : osName(),
           testedAt,
           loaded,
           ...(blocked ? { blocked: true } : {}),
-          findings: real.ledger.errors.map((message) => ({
-            ruleId: 'compat/dsh-version',
-            severity: 'error' as const,
-            evidenceStrength: 'observed' as const,
-            message: `DSH ${version}: ${message}`,
-            target: version,
-            evidence: message,
-          })),
-          error: real.ledger.errors[0],
+          findings: environmentFailure
+            ? []
+            : real.ledger.errors.map((message) => ({
+                ruleId: 'compat/dsh-version',
+                severity: 'error' as const,
+                evidenceStrength: 'observed' as const,
+                message: `DSH ${version}: ${message}`,
+                target: version,
+                evidence: message,
+              })),
+          error: environmentFailure
+            ? `DSH ${version} 自身无法启动：${real.ledger.errors[0]}`
+            : real.ledger.errors[0],
         })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
+        // DSH 自己装坏了/起不来（例如 0.2.3-alpha.1 的 dsh-app-boot 引用了
+        // cordis-plugin-loader 1.1.0 里不存在的导出）不是插件的兼容性缺陷，
+        // 不能记成 compat error 把插件分数压下来——标 blocked，排除出分母。
+        if (dshEnvironmentFailure(message)) {
+          entries.push({
+            dshVersion: version,
+            node: nodeVersion(),
+            os: osName(),
+            testedAt,
+            loaded: false,
+            blocked: true,
+            findings: [],
+            error: `DSH ${version} 自身无法启动：${message}`,
+          })
+          continue
+        }
         entries.push({
           dshVersion: version,
           node: nodeVersion(),
@@ -163,10 +204,16 @@ export async function doctor(options: DoctorOptions): Promise<DoctorResult> {
   const analysis = await analyzePlugin(options.pluginDir)
   const findings: Finding[] = []
   let effectiveOptions: DoctorOptions = { ...options }
-  let simulation: { applied: boolean; ledger: EffectLedger; error?: string } = {
+  let simulation: {
+    applied: boolean
+    ledger: EffectLedger
+    error?: string
+    capabilities: CapabilityInfo[]
+  } = {
     applied: false,
     ledger: emptyLedger(),
     error: undefined,
+    capabilities: [],
   }
   let real = false
   let realScenarios: ScenarioResult[] = []
@@ -197,7 +244,12 @@ export async function doctor(options: DoctorOptions): Promise<DoctorResult> {
         result.ledger.blocked = true
         result.ledger.blockedReason = hostServiceErrors[0]
       }
-      simulation = { applied: true, ledger: result.ledger, error: undefined }
+      simulation = {
+        applied: true,
+        ledger: result.ledger,
+        error: undefined,
+        capabilities: [],
+      }
       realScenarios = result.explicitScenarios.length
         ? result.explicitScenarios
         : result.scenarios
@@ -218,15 +270,50 @@ export async function doctor(options: DoctorOptions): Promise<DoctorResult> {
           fix: '启动 Docker（或安装 WSL2）后重跑；不同后端的结果不能互相替代。',
         })
       }
+      // 测试 profile 的模板给不了插件 inject 的服务时，明说缺哪个、为什么，
+      // 而不是让插件默默停在 pending。
+      if (result.templateFit && result.templateFit.missing.length) {
+        const { template, missing, unavailable } = result.templateFit
+        const explain = unavailable.length
+          ? `${unavailable.join('、')} 不在任何官方 profile 模板里，需要用户在自己的 profile 中额外安装对应 bundle`
+          : '换用别的模板也无法提供'
+        findings.push({
+          ruleId: 'runtime/template-missing-service',
+          severity: 'info',
+          evidenceStrength: 'observed',
+          message: `测试 profile（${template} 模板）没有提供插件 inject 的服务：${missing.join('、')}。${explain}。`,
+          target: 'runtime',
+          fix: '在真实桌面 profile 中验证该插件；或用 --profile-template 指定一个覆盖这些服务的模板。',
+        })
+      }
+      // 依赖指向本地 workspace 构建：这不是用户从 npm 安装时会走的路径，
+      // 报告里说明清楚，别把这次结果当成发布后的验证。
+      if (result.workspaceDeps?.length) {
+        findings.push({
+          ruleId: 'runtime/workspace-deps',
+          severity: 'info',
+          evidenceStrength: 'observed',
+          message: `依赖从本地 workspace 构建安装：${result.workspaceDeps.join('、')}。这些版本可能还没发布，用户实际安装到的版本可能不同。`,
+          target: 'runtime',
+          fix: '依赖发布到 registry 后重跑一次，才算验证了用户实际安装的组合。',
+        })
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       findings.push({
         ruleId: 'runtime/dsh',
-        severity: options.runtime === 'dsh' ? 'error' : 'warn',
+        // 环境装不上（peer 冲突、DSH 自身起不来）不是插件的质量缺陷：
+        // 记成 warn 并单独说明，避免把「测不了」算成「插件坏」。
+        severity:
+          options.runtime === 'dsh' && !dshEnvironmentFailure(message) ? 'error' : 'warn',
         evidenceStrength: 'observed',
-        message: `真实 DSH 运行失败：${message}`,
+        message: dshEnvironmentFailure(message)
+          ? `真实 DSH 环境无法加载该插件（不计为插件缺陷）：${message}`
+          : `真实 DSH 运行失败：${message}`,
         target: 'runtime',
-        fix: '确认 Node >= 24.9、插件有已构建的 JS 入口，并检查 DSH profile 的安装权限。',
+        fix: dshEnvironmentFailure(message)
+          ? '测试环境与插件的 peerDependencies 不匹配；换一个 DSH 版本，或让插件放宽 peer 范围。'
+          : '确认 Node >= 24.9、插件有已构建的 JS 入口，并检查 DSH profile 的安装权限。',
       })
     }
   }
@@ -235,7 +322,12 @@ export async function doctor(options: DoctorOptions): Promise<DoctorResult> {
     if (options.skipRuntime || options.runtime === 'dsh') {
       // `--real` 是明确要求真机数据：真实运行失败时不偷偷用 mock 数据充数，
       // 只留下空 ledger 和上面的 runtime/dsh error finding。
-      simulation = { applied: false, ledger: emptyLedger(), error: undefined }
+      simulation = {
+        applied: false,
+        ledger: emptyLedger(),
+        error: undefined,
+        capabilities: [],
+      }
     } else {
       simulation = await simulatePlugin(analysis)
 
@@ -291,6 +383,31 @@ export async function doctor(options: DoctorOptions): Promise<DoctorResult> {
       },
     }),
   )
+
+  // mock 运行时观测到的真实行为：启动外部进程 / 联网。
+  // 这是「观测」不是「判定恶意」：能看到插件碰了什么，不保证覆盖全部路径。
+  for (const capability of simulation.capabilities) {
+    if (capability.kind === 'process') {
+      findings.push({
+        ruleId: 'security/observed-spawn',
+        severity: options.allowNetwork ? 'info' : 'warn',
+        evidenceStrength: 'observed',
+        message: `运行时观测到启动外部进程：${capability.target}`,
+        target: capability.target,
+        evidence: `apply() 期间 ${capability.count} 次`,
+        fix: '确认这是插件必需能力；不可信插件请在 sandbox 中运行。',
+      })
+    } else if (capability.kind === 'net') {
+      findings.push({
+        ruleId: 'security/observed-network',
+        severity: options.allowNetwork ? 'info' : 'warn',
+        evidenceStrength: 'observed',
+        message: `运行时观测到网络访问：${capability.target}`,
+        target: capability.target,
+        evidence: `apply() 期间 ${capability.count} 次`,
+      })
+    }
+  }
 
   if (simulation.error) {
     findings.push({

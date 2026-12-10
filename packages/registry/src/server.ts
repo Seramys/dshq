@@ -2,7 +2,16 @@ import { appendFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import path from 'node:path'
-import { QMARK_DATA_URI, ReportSchema, renderBadge, type Report } from '@dshq/core'
+import { randomUUID } from 'node:crypto'
+import {
+  CompositionReportSchema,
+  QMARK_DATA_URI,
+  ReportSchema,
+  renderBadge,
+  renderComposeBadge,
+  type CompositionReport,
+  type Report,
+} from '@dshq/core'
 import { AuthService, type OidcConfig, type Role, type User } from './auth.js'
 import {
   DEFAULT_POLICY,
@@ -168,6 +177,15 @@ const STORE = createStore({
 })
 const loadStore = (): Promise<Store> => STORE.load()
 const saveStore = (store: Store): Promise<void> => STORE.save(store)
+
+interface StoredCompose {
+  id: string
+  report: CompositionReport
+  receivedAt: string
+}
+type ComposeIndex = Record<string, StoredCompose>
+const loadComposeIndex = (): Promise<ComposeIndex> => STORE.readJson('compose', {})
+const saveComposeIndex = (index: ComposeIndex): Promise<void> => STORE.writeJson('compose', index)
 const DATA_DIR = path.dirname(STORE_FILE)
 const POLICY_FILE = path.join(DATA_DIR, 'policy.json')
 const AUDIT_FILE = path.join(DATA_DIR, 'audit.json')
@@ -334,6 +352,97 @@ function htmlIndex(items: Array<Record<string, unknown>>): string {
   </div></body></html>`
 }
 
+function htmlEscape(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+function renderComposeSharePage(item: StoredCompose): string {
+  const report = item.report
+  const verdictColor =
+    report.verdict === 'pass' ? '#12B76A' : report.verdict === 'degraded' ? '#F79009' : '#E65A7E'
+  const versionRows = (report.versions ?? [])
+    .map(
+      (version) =>
+        `<tr><td class="mono">${htmlEscape(version.dshVersion)}</td><td>${htmlEscape(
+          version.incompatible ? 'incompatible' : version.verdict,
+        )}</td><td class="mono">${htmlEscape(version.node ?? '—')}</td><td>${htmlEscape(
+          version.durationMs ? `${(version.durationMs / 1000).toFixed(1)}s` : '—',
+        )}</td></tr>`,
+    )
+    .join('')
+  const pluginRows = (report.plugins ?? [])
+    .map(
+      (plugin) =>
+        `<tr><td>${htmlEscape(plugin.name)}</td><td>${htmlEscape(
+          plugin.blocked ? 'blocked' : plugin.applied ? 'ok' : 'failed',
+        )}</td><td>${plugin.records}</td><td>${plugin.leaked}</td></tr>`,
+    )
+    .join('')
+  const conflictRows = (report.conflicts ?? [])
+    .map(
+      (conflict) =>
+        `<li><code>${htmlEscape(conflict.kind)}:${htmlEscape(conflict.target)}</code> ← ${htmlEscape(
+          conflict.plugins.join(', '),
+        )}</li>`,
+    )
+    .join('')
+  const notes = (report.notes ?? []).map((note) => `<li>${htmlEscape(note)}</li>`).join('')
+  const advice = report.advice
+  const adviceBlock = advice
+    ? `<div class="card"><h2>冲突图建议</h2>${
+        advice.edges?.length
+          ? `<ul>${advice.edges
+              .map(
+                (edge) =>
+                  `<li><code>${htmlEscape(edge.a)}</code> ↔ <code>${htmlEscape(edge.b)}</code> <span class="muted">${htmlEscape(edge.kind)}:${htmlEscape(edge.target)}</span></li>`,
+              )
+              .join('')}</ul>`
+          : '<p class="muted">没有冲突，整组可以共存。</p>'
+      }<p><b>保留</b>：${htmlEscape((advice.keep ?? []).join(', ') || '—')}</p>${
+        advice.drop?.length
+          ? `<p><b>建议去掉</b>：<span style="color:#C01048">${htmlEscape(advice.drop.join(', '))}</span></p>`
+          : ''
+      }</div>`
+    : ''
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>dshq compose ${htmlEscape(report.verdict)}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{font-family:Inter,"Segoe UI",sans-serif;background:#f5f6fa;color:#17181c;margin:0;padding:40px 20px}
+.page{max-width:900px;margin:0 auto}
+.card{background:#fff;border:1px solid #ecedf2;border-radius:14px;padding:20px 24px;margin-bottom:16px;box-shadow:0 1px 3px rgba(16,24,40,.05)}
+h1{font-size:18px;margin:0 0 6px}h2{font-size:14px;margin:0 0 10px}
+.muted{color:#98a2b3;font-size:12px}
+.pill{display:inline-block;padding:4px 12px;border-radius:999px;color:#fff;font-weight:600;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;color:#98a2b3;font-weight:500;padding:8px 10px;border-bottom:1px solid #ecedf2}
+td{padding:9px 10px;border-bottom:1px solid #f0f1f6}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+code{background:#f5f6fa;border:1px solid #ecedf2;border-radius:5px;padding:1px 5px;font-size:12px}
+ul{margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.7}
+</style></head><body><div class="page">
+<div class="card">
+  <h1>dshq 组合报告</h1>
+  <p class="muted">模式 ${htmlEscape(report.mode)} · 信任 ${htmlEscape(
+    report.trust ?? '—',
+  )} · ${htmlEscape(new Date(item.receivedAt).toLocaleString())}</p>
+  <p><span class="pill" style="background:${verdictColor}">${htmlEscape(report.verdict)}</span></p>
+  <p class="muted">报告 ID ${htmlEscape(item.id)} · 徽章 <code>/badge/compose/${htmlEscape(
+    item.id,
+  )}.svg</code></p>
+</div>
+${versionRows ? `<div class="card"><h2>版本矩阵</h2><table><thead><tr><th>DSH 版本</th><th>结论</th><th>Node</th><th>耗时</th></tr></thead><tbody>${versionRows}</tbody></table></div>` : ''}
+<div class="card"><h2>插件</h2><table><thead><tr><th>插件</th><th>状态</th><th>effects</th><th>leaked</th></tr></thead><tbody>${
+    pluginRows || '<tr><td colspan="4" class="muted">没有插件</td></tr>'
+  }</tbody></table></div>
+${conflictRows ? `<div class="card"><h2>冲突</h2><ul>${conflictRows}</ul></div>` : ''}
+${adviceBlock}
+${notes ? `<div class="card"><h2>说明</h2><ul>${notes}</ul></div>` : ''}
+</div></body></html>`
+}
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, corsFor(req))
@@ -414,6 +523,181 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/health') {
     json(req, res, 200, { ok: true, plugins: Object.keys(store).length })
+    return
+  }
+
+  // ---- composition reports ----
+  if (req.method === 'POST' && url.pathname === '/api/compose') {
+    if (!canWrite(req)) {
+      json(req, res, 401, { error: 'unauthorized: publish token required' })
+      return
+    }
+    try {
+      const body = await readBody(req)
+      const report = CompositionReportSchema.parse(JSON.parse(body))
+      const index = await loadComposeIndex()
+      const id = randomUUID()
+      index[id] = { id, report, receivedAt: new Date().toISOString() }
+      await saveComposeIndex(index)
+      await appendAudit({
+        at: new Date().toISOString(),
+        action: 'compose-publish',
+        plugin: (report.plugins ?? []).map((plugin) => plugin.name).join(','),
+        score: report.verdict === 'pass' ? 100 : 0,
+        badge: report.verdict,
+        allowed: true,
+        actor: userOf(req)?.email ?? roleOf(req) ?? 'open',
+      })
+      json(req, res, 201, {
+        ok: true,
+        id,
+        url: `/compose/${id}`,
+        badge: `/badge/compose/${id}.svg`,
+      })
+    } catch (error) {
+      json(req, res, 400, { error: error instanceof Error ? error.message : String(error) })
+    }
+    return
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/compose') {
+    if (!canRead(req)) {
+      json(req, res, 401, { error: 'unauthorized: read token required' })
+      return
+    }
+    const raw = url.searchParams.get('plugins') ?? url.searchParams.get('plugin') ?? ''
+    const wanted = raw
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean)
+    const index = await loadComposeIndex()
+    const items = Object.values(index)
+      .filter((item) => {
+        if (!wanted.length) return true
+        const names = new Set((item.report.plugins ?? []).map((plugin) => plugin.name))
+        return wanted.every((name) => names.has(name))
+      })
+      .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+      .slice(0, 50)
+      .map((item) => ({
+        id: item.id,
+        receivedAt: item.receivedAt,
+        verdict: item.report.verdict,
+        mode: item.report.mode,
+        trust: item.report.trust,
+        plugins: (item.report.plugins ?? []).map((plugin) => plugin.name),
+        dshVersions: (item.report.versions ?? []).map((version) => version.dshVersion),
+      }))
+    json(req, res, 200, items)
+    return
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/compose/verify') {
+    if (!canRead(req)) {
+      json(req, res, 401, { error: 'unauthorized: read token required' })
+      return
+    }
+    const wanted = (url.searchParams.get('plugins') ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean)
+    const dsh = url.searchParams.get('dsh')?.trim()
+    if (!wanted.length) {
+      json(req, res, 400, { error: 'plugins query parameter is required' })
+      return
+    }
+    const index = await loadComposeIndex()
+    const candidates = Object.values(index).filter((item) => {
+      const names = new Set((item.report.plugins ?? []).map((plugin) => plugin.name))
+      if (!wanted.every((name) => names.has(name))) return false
+      if (!dsh) return true
+      return (item.report.versions ?? []).some((version) => version.dshVersion === dsh)
+    })
+    // 优先精确集合（插件数相同），再按 pass 和最新时间。
+    candidates.sort((a, b) => {
+      const exactA = (a.report.plugins ?? []).length === wanted.length ? 0 : 1
+      const exactB = (b.report.plugins ?? []).length === wanted.length ? 0 : 1
+      if (exactA !== exactB) return exactA - exactB
+      const passA = a.report.verdict === 'pass' ? 0 : 1
+      const passB = b.report.verdict === 'pass' ? 0 : 1
+      if (passA !== passB) return passA - passB
+      return b.receivedAt.localeCompare(a.receivedAt)
+    })
+    const best = candidates[0]
+    if (!best) {
+      json(req, res, 200, {
+        status: 'unknown',
+        reason: 'registry 里没有包含这组插件的组合报告',
+      })
+      return
+    }
+    const exact = (best.report.plugins ?? []).length === wanted.length
+    json(req, res, 200, {
+      status: !exact ? 'partial' : best.report.verdict === 'pass' ? 'pass' : 'conflict',
+      verdict: best.report.verdict,
+      id: best.id,
+      url: `/compose/${best.id}`,
+      badge: `/badge/compose/${best.id}.svg`,
+      plugins: (best.report.plugins ?? []).map((plugin) => plugin.name),
+      dshVersions: (best.report.versions ?? []).map((version) => version.dshVersion),
+      receivedAt: best.receivedAt,
+      exact,
+    })
+    return
+  }
+
+  if (req.method === 'GET' && url.pathname.startsWith('/api/compose/')) {
+    if (!canRead(req)) {
+      json(req, res, 401, { error: 'unauthorized: read token required' })
+      return
+    }
+    const id = decodeURIComponent(url.pathname.slice('/api/compose/'.length))
+    const item = (await loadComposeIndex())[id]
+    if (!item) {
+      json(req, res, 404, { error: 'not found' })
+      return
+    }
+    json(req, res, 200, item)
+    return
+  }
+
+  if (req.method === 'GET' && url.pathname.startsWith('/badge/compose/')) {
+    if (!canRead(req)) {
+      json(req, res, 401, { error: 'unauthorized: read token required' })
+      return
+    }
+    const id = decodeURIComponent(
+      url.pathname.replace(/^\/badge\/compose\//, '').replace(/\.svg$/, ''),
+    )
+    const item = (await loadComposeIndex())[id]
+    if (!item) {
+      res.writeHead(404, corsFor(req))
+      res.end('not found')
+      return
+    }
+    res.writeHead(200, {
+      ...corsFor(req),
+      'Content-Type': 'image/svg+xml',
+      'Cache-Control': 'no-store',
+    })
+    res.end(renderComposeBadge(item.report))
+    return
+  }
+
+  if (req.method === 'GET' && url.pathname.startsWith('/compose/')) {
+    if (!canRead(req)) {
+      json(req, res, 401, { error: 'unauthorized: read token required' })
+      return
+    }
+    const id = decodeURIComponent(url.pathname.slice('/compose/'.length))
+    const item = (await loadComposeIndex())[id]
+    if (!item) {
+      res.writeHead(404, { ...corsFor(req), 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('not found')
+      return
+    }
+    res.writeHead(200, { ...corsFor(req), 'Content-Type': 'text/html; charset=utf-8' })
+    res.end(renderComposeSharePage(item))
     return
   }
 

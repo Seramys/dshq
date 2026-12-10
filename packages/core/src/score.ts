@@ -47,7 +47,10 @@ export function scoreFindings(
 
   const testedMatrix = matrix?.length ?? 0
   const blockedMatrix = matrix?.filter((entry) => entry.blocked).length ?? 0
-  const scoredMatrix = Math.max(0, testedMatrix - blockedMatrix)
+  // 声明不兼容（engines 范围外）根本没跑，和 blocked 一样不该进兼容性分母，
+  // 否则“插件没打算支持的版本”会被算成加载失败。
+  const incompatibleMatrix = matrix?.filter((entry) => entry.incompatible).length ?? 0
+  const scoredMatrix = Math.max(0, testedMatrix - blockedMatrix - incompatibleMatrix)
   const dimensions: Record<Dimension, number> = {
     correctness: clamp(100 - deductions.correctness, 0, 100),
     compatibility: scoredMatrix

@@ -1,11 +1,14 @@
-import { loadScenarios } from '@dshq/core'
+import { checkSandboxBackend, loadScenarios } from '@dshq/core'
 import os from 'node:os'
 import path from 'node:path'
 import pc from 'picocolors'
+import { resolveIsolation } from '../lib/isolation.js'
 import { createLogger } from '../lib/logger.js'
 import { printError } from '../lib/output.js'
 import { ProfileRunner, type EngineRuntime } from '../lib/profile-runner.js'
 import { serveWeb } from '../lib/server.js'
+import { ComposeRunner } from '../lib/compose-runner.js'
+import { applyUpdate, checkForUpdate } from '../lib/updater.js'
 
 export interface InspectCliOptions {
   report?: string
@@ -23,6 +26,8 @@ export interface InspectCliOptions {
   keepTemp?: boolean
   timeout?: string
   allowUntested?: boolean
+  sandbox?: boolean
+  isolation?: string
   strict?: boolean
   allowNetwork?: boolean
   includeCore?: boolean
@@ -91,6 +96,7 @@ export async function inspectCommand(options: InspectCliOptions): Promise<void> 
         dshCacheDir: options.dshCache,
         keepTemp: options.keepTemp,
         timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : undefined,
+        isolation: resolveIsolation(options),
         strict: options.strict,
         allowNetwork: options.allowNetwork,
       },
@@ -122,12 +128,53 @@ export async function inspectCommand(options: InspectCliOptions): Promise<void> 
       console.log(pc.yellow('dshq: mock runtime — effect/leak data is simulated. Use --real for real install/unload.'))
     }
 
+    // 组合测试：控制台只负责排队与展示，真正执行交给子进程（或注入的 execute）。
+    const composeRunner = new ComposeRunner({
+      logger: (message) => logger.info?.(message),
+    })
+
     const server = await serveWeb({
       port: listenPort,
       open,
+      registryUrl: process.env.DSHQ_REGISTRY_URL ?? 'http://127.0.0.1:4323',
+      listProfiles: async () => {
+        const { listProfiles, scanProfile } = await import('@dshq/core')
+        const names = await listProfiles(options.home)
+        const out: Array<{ name: string; plugins: Array<{ name: string; dir: string; mounted: boolean }> }> = []
+        for (const name of names) {
+          try {
+            const scan = await scanProfile({ home: options.home, profile: name })
+            out.push({
+              name,
+              plugins: scan.plugins.map((plugin) => ({
+                name: plugin.name,
+                dir: plugin.dir,
+                mounted: plugin.mounted,
+              })),
+            })
+          } catch {
+            out.push({ name, plugins: [] })
+          }
+        }
+        return out
+      },
+      checkUpdate: (force) => checkForUpdate({ force: force === true }),
+      applyUpdate: async () => applyUpdate(await checkForUpdate({ force: true })),
+      compose: {
+        submit: (request) => composeRunner.submit(request as never),
+        list: () => composeRunner.listAsync(),
+        get: (id) => composeRunner.getAsync(id),
+        cancel: (id) => composeRunner.cancel(id),
+      },
       getReports: () => runner.getReports(),
       getStatus: () => runner.getStatus(),
       run: (body) => runner.handleRun(body),
+      checkIsolation: (backend) => {
+        if (backend !== 'docker' && backend !== 'wsl' && backend !== 'best-effort') {
+          throw new Error(`unknown isolation backend "${backend}"`)
+        }
+        return checkSandboxBackend(backend)
+      },
     })
     logger.info(`console listening on ${server.url}`)
     console.log(`dshq console → ${server.url}`)

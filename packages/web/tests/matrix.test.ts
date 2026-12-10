@@ -49,6 +49,35 @@ describe('matrix state helpers', () => {
     expect(explainMatrixError(entry)).toContain('engines.dsh')
   })
 
+  it('reads the explicit incompatible flag before the error text', () => {
+    const entry = {
+      ...base,
+      dshVersion: '0.2.2-rc.4',
+      loaded: false,
+      incompatible: true,
+      engineRange: '>=0.2.2-rc.5',
+      error: 'engine range >=0.2.2-rc.5',
+    } as MatrixEntry
+    expect(matrixState(entry)).toBe('incompatible')
+    expect(matrixStateLabel(entry)).toBe('声明不兼容')
+    expect(explainMatrixError(entry)).toContain('engines.dsh')
+  })
+
+  it('keeps DSH self-failures out of fail', () => {
+    // 0.2.3-alpha.1 的 dsh-app-boot 引用了不存在的导出：DSH 自己坏了。
+    const entry = {
+      ...base,
+      dshVersion: '0.2.3-alpha.1',
+      loaded: false,
+      blocked: true,
+      error:
+        'DSH 0.2.3-alpha.1 自身无法启动：SyntaxError: The requested module ' +
+        "'@deepseek-ai/cordis-plugin-loader' does not provide an export named 'EntryValidationError'",
+    } as MatrixEntry
+    expect(matrixState(entry)).toBe('blocked')
+    expect(matrixStateLabel(entry)).toBe('环境不满足')
+  })
+
   it('returns untested without an entry', () => {
     expect(matrixState(undefined)).toBe('untested')
     expect(matrixStateLabel(undefined)).toBe('未测试')

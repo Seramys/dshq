@@ -1,6 +1,7 @@
 import path from 'node:path'
 import pc from 'picocolors'
 import { doctor } from '@dshq/core'
+import { resolveIsolation } from '../lib/isolation.js'
 import { printError, printMatrix } from '../lib/output.js'
 import { saveJson } from '../lib/report.js'
 
@@ -16,6 +17,8 @@ export interface MatrixCliOptions {
   dshCache?: string
   keepTemp?: boolean
   timeout?: string
+  sandbox?: boolean
+  isolation?: string
 }
 
 export async function matrixCommand(options: MatrixCliOptions): Promise<void> {
@@ -45,6 +48,7 @@ export async function matrixCommand(options: MatrixCliOptions): Promise<void> {
       dshCacheDir: options.dshCache,
       keepTemp: options.keepTemp,
       timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : undefined,
+      isolation: resolveIsolation(options),
     })
     if (options.json) {
       console.log(JSON.stringify(result.report.matrix ?? [], null, 2))
@@ -55,7 +59,14 @@ export async function matrixCommand(options: MatrixCliOptions): Promise<void> {
       const file = await saveJson(options.out, result.report)
       if (!options.json) console.log(`report → ${file}`)
     }
-    if ((result.report.matrix ?? []).some((entry) => !entry.loaded)) process.exitCode = 1
+    // blocked / 声明不兼容的格子不是失败：和 doctor 的评分口径保持一致。
+    if (
+      (result.report.matrix ?? []).some(
+        (entry) => !entry.loaded && !entry.blocked && !entry.incompatible,
+      )
+    ) {
+      process.exitCode = 1
+    }
   } catch (error) {
     printError(error instanceof Error ? error.message : String(error))
     process.exitCode = 2

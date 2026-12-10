@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import os from 'node:os'
@@ -23,8 +24,10 @@ export interface SandboxRuntime {
   workdir: string
   /** wsl 后端使用的发行版名。 */
   distro?: string
-  /** wsl 内的隔离工具：优先 bubblewrap，缺失时退回 util-linux unshare。 */
-  wslMode?: 'bwrap' | 'unshare'
+  /** wsl 内的隔离工具：只接受 bubblewrap（unshare 兜底已下线）。 */
+  wslMode?: 'bwrap'
+  /** WSL 发行版内的版本化缓存目录（含 node_modules/.bin），由 ensureSandboxDsh 回填。 */
+  runtimeCacheDir?: string
 }
 
 /** 三档阶梯的检测结果。 */
@@ -37,7 +40,7 @@ export interface SandboxAvailability {
   /** wsl 后端使用的发行版名。 */
   distro?: string
   /** wsl 内实际使用的隔离工具。 */
-  wslMode?: 'bwrap' | 'unshare'
+  wslMode?: 'bwrap'
   /** 环境是否允许 real 运行（false 时退回 mock）。 */
   reason?: string
   /** 已就绪的补充说明（例如首次拉取镜像）。 */
@@ -121,11 +124,11 @@ async function ensureImage(
   }
 }
 
-/** WSL2：检测发行版存在，并能在其中找到 bwrap 与 node。 */
+/** WSL2：检测发行版存在，并在其中跑通 bubblewrap 冒烟与 Node 24。 */
 async function detectWslBackend(timeoutMs: number): Promise<{
   ok: boolean
   distro?: string
-  mode?: 'bwrap' | 'unshare'
+  mode?: 'bwrap'
   detail: string
 }> {
   const executable = resolveExecutable('wsl')
@@ -147,19 +150,10 @@ async function detectWslBackend(timeoutMs: number): Promise<{
           ? DEFAULT_WSL_DISTRO
           : distros[0]
     if (!distro) return { ok: false, detail: 'WSL2 已启用，但没有安装发行版' }
-    // WSL2 里用 util-linux 的 unshare（Ubuntu 自带，无需 root）：
-    // user + mount + pid + net 命名空间，根文件系统只读，/tmp 用 tmpfs。
-    // 优先 bubblewrap（业界标准：Codex / Flatpak / Claude Code sandbox 都用它），
-    // 机器上装不上时退回 util-linux 的 unshare（Ubuntu 自带、不需要 root）。
+    // 只接受 bubblewrap。util-linux unshare 的兜底会把 job 目录放在 /mnt/c，
+    // 并且只把系统目录设为只读——插件仍能写宿主磁盘的其他位置，不是沙箱。
+    // 冒烟测试必须真的跑一次 bwrap + 检查 Node 版本，不能只看 command -v。
     const bwrapOk = await commandWorks(
-      executable,
-      ['-d', distro, '--', 'bash', '-lc', 'command -v bwrap && command -v node'],
-      timeoutMs,
-    )
-    if (bwrapOk) {
-      return { ok: true, distro, mode: 'bwrap', detail: `${distro} 中 bubblewrap 与 Node 可用` }
-    }
-    const unshareOk = await commandWorks(
       executable,
       [
         '-d',
@@ -167,22 +161,22 @@ async function detectWslBackend(timeoutMs: number): Promise<{
         '--',
         'bash',
         '-lc',
-        'command -v unshare && command -v node && node -p "process.versions.node"',
+        'command -v bwrap && command -v node && bwrap --ro-bind / / --unshare-net -- true && node -e "const [a,b]=process.versions.node.split(\".\").map(Number);process.exit(a>24||(a===24&&b>=9)?0:1)"',
       ],
       timeoutMs,
     )
-    if (unshareOk) {
+    if (bwrapOk) {
       return {
         ok: true,
         distro,
-        mode: 'unshare',
-        detail: `${distro} 中 unshare 与 Node 24 可用（bubblewrap 未安装）`,
+        mode: 'bwrap',
+        detail: `${distro} 中 bubblewrap 冒烟通过，Node >=24.9 可用`,
       }
     }
     return {
       ok: false,
       distro,
-      detail: `${distro} 存在，但缺少 bubblewrap/unshare 或 Node 24`,
+      detail: `${distro} 存在，但 bubblewrap 冒烟失败或缺少 Node >=24.9（不再使用 unshare 兜底）`,
     }
   } catch (error) {
     return { ok: false, detail: error instanceof Error ? error.message : String(error) }
@@ -255,10 +249,7 @@ export async function detectSandbox(options: {
         ladder: 'wsl',
         distro: wsl.distro,
         wslMode: wsl.mode,
-        note:
-          wsl.mode === 'bwrap'
-            ? 'WSL2 + bubblewrap：VM 边界 + 只读根 + 独立命名空间 + 默认断网'
-            : 'WSL2 + unshare：VM 边界 + 只读根 + 独立命名空间 + 默认断网',
+        note: 'WSL2 + bubblewrap：VM 边界 + 最小挂载 + 独立命名空间 + 默认断网',
         checks,
       }
     }
@@ -267,8 +258,20 @@ export async function detectSandbox(options: {
   // Linux 本机的 bubblewrap 后备（非 Windows）。
   if (process.platform !== 'win32' && (!requested || requested === 'bwrap')) {
     const executable = resolveExecutable('bwrap')
-    const ok = executable ? await commandWorks(executable, ['--version'], timeoutMs) : false
-    checks.push({ layer: 'bwrap', ok, detail: ok ? 'bubblewrap 可用' : 'bubblewrap 未安装' })
+    // 冒烟：能创建 user/mount/network 命名空间并跑一条命令，才算可用。
+    // 只看 --version 会在 AppArmor 限制 unprivileged userns 时误报。
+    const ok = executable
+      ? await commandWorks(
+          executable,
+          ['--ro-bind', '/', '/', '--unshare-net', '--', 'true'],
+          timeoutMs,
+        )
+      : false
+    checks.push({
+      layer: 'bwrap',
+      ok,
+      detail: ok ? 'bubblewrap 冒烟通过' : 'bubblewrap 未安装或冒烟失败',
+    })
     if (ok) {
       return {
         available: true,
@@ -286,8 +289,159 @@ export async function detectSandbox(options: {
     image,
     ladder: 'none',
     reason:
-      '没有可用的隔离后端（Docker / Podman / WSL2+bwrap）。安装其一并启动，或用 DSHQ_SANDBOX_BACKEND 指定；不加 --sandbox 时使用尽力隔离。',
+      '没有可用的隔离后端（Docker / Podman / WSL2+bwrap）。安装其一并启动，或用 DSHQ_SANDBOX_BACKEND 指定。远程插件不会在宿主降级执行。',
     checks,
+  }
+}
+
+/** 用户显式选择执行环境时的探测结果，供运行前弹窗展示。 */
+export interface SandboxBackendStatus {
+  backend: 'docker' | 'wsl' | 'best-effort'
+  available: boolean
+  /** 命令行工具是否存在。 */
+  installed?: boolean
+  /** 守护进程 / 发行版是否可运行。 */
+  running?: boolean
+  reason: string
+  /** 缺环境时给用户的下载地址。 */
+  downloadUrl?: string
+  /** 已安装但没启动时的启动提示。 */
+  startHint?: string
+}
+
+const DOCKER_URL = 'https://www.docker.com/products/docker-desktop/'
+const WSL_URL = 'https://learn.microsoft.com/windows/wsl/install'
+
+/**
+ * 运行前检查某个执行环境是否真的可用。
+ *
+ * 和 `detectSandbox` 的区别：这里要区分「没装」和「装了没启动」，
+ * 弹窗才能给出对应的启动提示或下载地址，而不是一句笼统的不可用。
+ */
+export async function checkSandboxBackend(
+  backend: 'docker' | 'wsl' | 'best-effort',
+  timeoutMs = 15_000,
+): Promise<SandboxBackendStatus> {
+  if (backend === 'best-effort') {
+    return {
+      backend,
+      available: true,
+      reason: '在本机直接运行：没有容器/WSL 隔离，插件能访问本机网络与文件。',
+    }
+  }
+
+  if (backend === 'docker') {
+    const executable = resolveExecutable('docker')
+    if (!executable) {
+      return {
+        backend,
+        available: false,
+        installed: false,
+        reason: '未检测到 Docker。',
+        downloadUrl: DOCKER_URL,
+        startHint: '安装 Docker Desktop 并启动后，点「重新检测」。',
+      }
+    }
+    const version = await execa(executable, ['--version'], {
+      reject: false,
+      timeout: timeoutMs,
+      windowsHide: true,
+      env: { ...process.env, ...CONTAINER_ENV },
+    })
+    if (version.exitCode !== 0) {
+      return {
+        backend,
+        available: false,
+        installed: false,
+        reason: `Docker CLI 无法执行：${(version.stderr || version.stdout || '').slice(-300)}`,
+        downloadUrl: DOCKER_URL,
+      }
+    }
+    const info = await execa(executable, ['info', '--format', '{{.ServerVersion}}'], {
+      reject: false,
+      timeout: timeoutMs,
+      windowsHide: true,
+      env: { ...process.env, ...CONTAINER_ENV },
+    })
+    if (info.exitCode !== 0) {
+      return {
+        backend,
+        available: false,
+        installed: true,
+        running: false,
+        reason: 'Docker 已安装，但守护进程没有启动。',
+        startHint:
+          process.platform === 'win32'
+            ? '启动 Docker Desktop，等鲸鱼图标稳定后点「重新检测」。'
+            : '运行 `sudo systemctl start docker`（或启动 dockerd）后重试。',
+        downloadUrl: DOCKER_URL,
+      }
+    }
+    return {
+      backend,
+      available: true,
+      installed: true,
+      running: true,
+      reason: `Docker daemon 就绪（${info.stdout.trim() || 'ok'}）。`,
+    }
+  }
+
+  // WSL：只有 Windows 有。
+  if (process.platform !== 'win32') {
+    return {
+      backend,
+      available: false,
+      installed: false,
+      reason: 'WSL 只能在 Windows 上使用。',
+      startHint: '当前系统请选择 Docker 容器或 WSL2+bubblewrap。',
+      downloadUrl: WSL_URL,
+    }
+  }
+  const executable = resolveExecutable('wsl')
+  if (!executable) {
+    return {
+      backend,
+      available: false,
+      installed: false,
+      reason: '未检测到 WSL。',
+      downloadUrl: WSL_URL,
+      startHint: '以管理员身份运行 `wsl --install`，重启后点「重新检测」。',
+    }
+  }
+  const status = await execa(executable, ['--status'], {
+    reject: false,
+    timeout: timeoutMs,
+    windowsHide: true,
+    env: { WSL_UTF8: '1' },
+  })
+  if (status.exitCode !== 0) {
+    return {
+      backend,
+      available: false,
+      installed: false,
+      reason: 'WSL 未安装或未初始化。',
+      downloadUrl: WSL_URL,
+      startHint: '以管理员身份运行 `wsl --install`，重启后点「重新检测」。',
+    }
+  }
+  const detection = await detectWslBackend(timeoutMs)
+  if (!detection.ok) {
+    return {
+      backend,
+      available: false,
+      installed: true,
+      running: false,
+      reason: detection.detail,
+      downloadUrl: WSL_URL,
+      startHint: '运行 `wsl --update`，并在发行版里安装 bubblewrap 与 Node >=24.9。',
+    }
+  }
+  return {
+    backend,
+    available: true,
+    installed: true,
+    running: true,
+    reason: detection.detail,
   }
 }
 
@@ -321,6 +475,10 @@ export function buildSandboxArgs(options: {
   volumes?: string[]
   /** 装着 CA 证书的命名卷，只读挂到 /etc/ssl/certs。 */
   certsVolume?: string
+  /** pnpm store 的命名卷，读写挂到 /dsh-store。 */
+  storeVolume?: string
+  /** Docker 容器名；超时后靠它找到并删掉还在跑的容器。 */
+  name?: string
 }): string[] {
   const { runtime, pluginDir, tempDir, command } = options
 
@@ -341,82 +499,65 @@ export function buildSandboxArgs(options: {
       })
       .join('\n')
     // PATH 最后设置，避免被 env 里的 PATH 覆盖后找不到 node。
-    const path = `${envLines ? `${envLines}\n` : ''}export PATH="/home/${process.env.USER || 'edy'}/.local/bin:/home/${process.env.USER || 'edy'}/.dshq/dsh-linux-cache/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"`
-    if (runtime.wslMode === 'bwrap') {
-      // 业界标准做法：bubblewrap 只读绑定根、独立命名空间、默认断网。
-      const bwrap = [
-        'bwrap',
-        '--ro-bind /usr /usr',
-        '--ro-bind /lib /lib',
-        '--ro-bind /lib64 /lib64',
-        '--ro-bind /bin /bin',
-        '--ro-bind /sbin /sbin',
-        '--tmpfs /tmp',
-        '--proc /proc',
-        '--dev /dev',
-        '--bind . .',
-        '--unshare-pid',
-        '--die-with-parent',
-        options.network ? '' : '--unshare-net',
-        ...command,
-      ]
-        .filter(Boolean)
-        .join(' ')
-      return ['-d', distro, '--', 'bash', '-lc', `${path}; cd ${runtime.workdir}; exec ${bwrap}`]
-    }
-    // 兜底：util-linux unshare（Ubuntu 自带，不需要 root）。
-    // 用换行分隔语句：path 里含空格，用 ' ' 拼接会被 exec 当成多个参数。
-    // 命令参数逐个 base64，拼成 bash 数组，彻底避开引号/括号解析。
-    const argB64 = command.map((part) => Buffer.from(part, 'utf8').toString('base64'))
-    const arrayInit = argB64
-      .map((encoded, index) => `CMD[${index}]=$(printf %s ${encoded} | base64 -d)`)
-      .join('\n')
-    // job 目录直接走 /mnt（WSL 已挂好 C:/），不再 tar 同步；
-    // 只把系统目录设成只读，避免 remount 整根导致 /mnt 也不可写。
-    const script = [
-      'set -e',
-      path,
-      'mkdir -p /tmp/dshq-tmp',
-      'mount -t tmpfs tmpfs /tmp/dshq-tmp',
-      'export TMPDIR=/tmp/dshq-tmp',
-      'for d in /usr /lib /lib64 /bin /sbin; do mount -o remount,bind,ro $d $d 2>/dev/null || true; done',
-      `cd ${runtime.workdir}`,
-      'CMD=()',
-      arrayInit,
-      'exec "${CMD[@]}"',
-    ].join('\n')
-    const args = ['-Urmpf', '--mount-proc']
-    if (!options.network) args.push('-n')
-    // 脚本里有 JSON、引号、括号；直接传给 bash -lc 会被 Windows 的命令行
-    // 解析截断。用 base64 传，落到沙箱内再解码执行。
-    const encoded = Buffer.from(script, 'utf8').toString('base64')
-    // 先解码到文件再 bash 执行：`| bash -s` 会让 $HOME 在子 shell 里丢失，
-    // 导致 PATH 里的 node 找不到。
-    return [
-      '-d',
-      distro,
-      '--',
-      'unshare',
-      ...args,
-      'bash',
-      '-c',
-      `printf %s ${encoded} | base64 -d > /tmp/dshq-job-$$.sh && bash /tmp/dshq-job-$$.sh`,
+    const runtimeBin = runtime.runtimeCacheDir
+      ? `${runtime.runtimeCacheDir}/node_modules/.bin`
+      : `/home/${process.env.USER || 'edy'}/.dshq/dsh-linux-cache/node_modules/.bin`
+    const path = `${envLines ? `${envLines}\n` : ''}export PATH="/home/${process.env.USER || 'edy'}/.local/bin:${runtimeBin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"`
+    // 只走 bubblewrap：不绑定根文件系统，/mnt（Windows 盘）在沙箱里不可见。
+    const bwrap = [
+      'bwrap',
+      '--ro-bind /usr /usr',
+      '--ro-bind /lib /lib',
+      '--ro-bind /lib64 /lib64',
+      '--ro-bind /bin /bin',
+      '--ro-bind /sbin /sbin',
+      '--ro-bind /etc/ssl /etc/ssl',
+      '--ro-bind /etc/passwd /etc/passwd',
+      '--ro-bind /etc/group /etc/group',
+      '--ro-bind /etc/nsswitch.conf /etc/nsswitch.conf',
+      '--ro-bind /etc/resolv.conf /etc/resolv.conf',
+      '--tmpfs /tmp',
+      '--proc /proc',
+      '--dev /dev',
+      '--bind . .',
+      '--unshare-pid',
+      '--unshare-ipc',
+      '--unshare-uts',
+      '--new-session',
+      '--die-with-parent',
+      options.network ? '' : '--unshare-net',
+      ...command,
     ]
+      .filter(Boolean)
+      .join(' ')
+    return ['-d', distro, '--', 'bash', '-lc', `${path}; cd ${runtime.workdir}; exec ${bwrap}`]
   }
 
   if (runtime.backend === 'bwrap') {
+    // 本机 Linux 的 bwrap 同样不绑定宿主根：只给系统目录和一次性工作区，
+    // 这样 ~/.ssh、~/.aws、~/.dsh 等默认不可见。
     const args = [
-      '--ro-bind', '/', '/',
+      '--ro-bind', '/usr', '/usr',
+      '--ro-bind', '/lib', '/lib',
+      '--ro-bind', '/lib64', '/lib64',
+      '--ro-bind', '/bin', '/bin',
+      '--ro-bind', '/sbin', '/sbin',
+      '--ro-bind', '/etc/ssl', '/etc/ssl',
+      '--ro-bind', '/etc/passwd', '/etc/passwd',
+      '--ro-bind', '/etc/group', '/etc/group',
+      '--ro-bind', '/etc/nsswitch.conf', '/etc/nsswitch.conf',
+      '--ro-bind', '/etc/resolv.conf', '/etc/resolv.conf',
       '--bind', tempDir, '/work',
       '--ro-bind', pluginDir, '/plugin',
       '--tmpfs', '/tmp',
       '--proc', '/proc',
       '--dev', '/dev',
-      '--unshare-pid',
+      '--unshare-all',
+      '--new-session',
       '--die-with-parent',
       '--chdir', '/work',
     ]
-    if (!options.network) args.push('--unshare-net')
+    if (options.network) args.push('--share-net')
     args.push(...command)
     return args
   }
@@ -424,6 +565,7 @@ export function buildSandboxArgs(options: {
   const args = [
     'run',
     '--rm',
+    ...(options.name ? ['--name', options.name] : []),
     '--init',
     '--read-only',
     // 不要给 /tmp 挂 tmpfs：Docker 的 tmpfs 无法 mmap 可执行段，
@@ -467,10 +609,13 @@ export function buildSandboxArgs(options: {
     // 比依赖 cwd 的 .npmrc 更可靠。
     args.push('-e', 'npm_config_ignore_workspace_root_check=true')
     args.push('-e', 'NPM_CONFIG_USERCONFIG=/dsh-config/.npmrc')
-    // pnpm 会在 PNPM_HOME 下建 store；它必须在可写的 /work 里，
-    // 否则 --read-only 根文件系统会 ENOENT / EROFS。
+    // pnpm 会在 PNPM_HOME 下建 store；它必须在可写的路径上，
+    // 否则 --read-only 根文件系统会 ENOENT / EROFS。默认放 /work；
+    // 有 storeVolume 时放命名卷（跨运行复用，且避开 bind mount 上解包 700MB）。
     args.push('-e', 'PNPM_HOME=/work/.pnpm-home')
-    args.push('-e', 'npm_config_store_dir=/work/.pnpm-store')
+    if (!options.storeVolume) {
+      args.push('-e', 'npm_config_store_dir=/work/.pnpm-store')
+    }
   }
   for (const volume of options.volumes ?? []) {
     args.push('-v', `${volume}:/dsh-runtime:ro`)
@@ -479,6 +624,9 @@ export function buildSandboxArgs(options: {
   // 否则读它的插件会被误判成加载失败。
   if (options.certsVolume) {
     args.push('-v', `${options.certsVolume}:/etc/ssl/certs:ro`)
+  }
+  if (options.storeVolume) {
+    args.push('-v', `${options.storeVolume}:/dsh-store:rw`)
   }
   // 把卷里的 .npmrc 作为 userconfig 显式挂进 /root 之外的可读位置。
   if (options.volumes?.length) {
@@ -626,6 +774,16 @@ export interface SandboxDshRuntime {
    * Docker 不接受「卷名/子路径」这种挂载写法。
    */
   certsVolume?: string
+  /**
+   * pnpm store 的命名卷，运行时读写挂到 `/dsh-store`。
+   * profile 冷装 700+ 个包；store 落在 Windows bind mount 上时解包要十分钟，
+   * 放进卷里跨运行复用后，重复体检只需要 import（复制），不再下载解包。
+   */
+  storeVolume?: string
+  /** 沙箱镜像里实际的 node 版本（如 v24.13.0），用于报告如实标注运行环境。 */
+  nodeVersion?: string
+  /** WSL 内的版本化缓存目录；Docker 后端没有这个字段。 */
+  cacheDir?: string
 }
 
 export async function ensureSandboxDsh(options: {
@@ -644,7 +802,11 @@ export async function ensureSandboxDsh(options: {
     // Docker Desktop 在 Windows 上用 bind mount 时，npm 的 rename 会 EACCES
     // （9p/virtiofs 跨边界不支持 rename）。改用命名卷：卷在 Linux VM 内部，
     // 行为与原生 Linux 一致。
-    const volume = process.env.DSHQ_SANDBOX_VOLUME ?? 'dshq-sandbox-runtime'
+    //
+    // 卷名带版本：版本矩阵要真的跑不同的 DSH，共用同一个卷会让第二个版本
+    // 静默复用第一个版本的 bin.js，报告写 A 实际跑 B——矩阵结论就成了假的。
+    const volume =
+      process.env.DSHQ_SANDBOX_VOLUME ?? `dshq-sandbox-runtime-${version.replace(/[^0-9A-Za-z._-]/g, '-')}`
     const inner = '/dsh-runtime'
     const bin = `${inner}/node_modules/@deepseek-ai/dsh/lib/bin.js`
     const docker = async (args: string[], timeout: number) =>
@@ -661,6 +823,26 @@ export async function ensureSandboxDsh(options: {
     // 用一个独立的命名卷装证书，运行时只读挂到 /etc/ssl/certs。
     const certsVolume = `${volume}-certs`
     await docker(['volume', 'create', certsVolume], 60_000)
+    // pnpm store 也放命名卷并跨运行复用：/work 是 host 的 bind mount，
+    // 冷装时 700+ 个包在这里解包（十几分钟），warm store 后只剩解压好的
+    // 内容 import 到 node_modules。容器默认以 root 跑，但镜像可能换成
+    // 非 root 用户，先 chmod 放开写权限。
+    const storeVolume = `${volume}-store`
+    await docker(['volume', 'create', storeVolume], 60_000)
+    await docker(
+      [
+        'run',
+        '--rm',
+        '-v',
+        `${storeVolume}:/store:rw`,
+        '--entrypoint',
+        'sh',
+        runtime.image,
+        '-c',
+        'mkdir -p /store/pnpm && chmod -R 777 /store',
+      ],
+      60_000,
+    )
     const certScript = [
       `node -e "const fs=require('fs');const c=require('tls').getCACertificates('default');fs.writeFileSync('/certs/ca-certificates.crt',c.map(x=>x.trim()).join('\\\\n')+'\\\\n')"`,
       `test -s /certs/ca-certificates.crt`,
@@ -669,22 +851,38 @@ export async function ensureSandboxDsh(options: {
       ['run', '--rm', '-v', `${certsVolume}:/certs:rw`, '--entrypoint', 'sh', runtime.image, '-c', certScript],
       60_000,
     )
+    // 复用前必须确认卷里那份 DSH 就是请求的版本。只看 bin.js 存不存在不够：
+    // 卷名可以被 DSHQ_SANDBOX_VOLUME 覆盖，或者用户手动用过同一个卷，
+    // 复用错版本会让「测的是 0.2.3、跑的是 0.2.2」这种假结论蒙混过去。
+    const checkScript = [
+      `test -f ${bin}`,
+      `node -e "const v=require('${inner}/node_modules/@deepseek-ai/dsh/package.json').version;process.exit(v==='${version}'?0:1)"`,
+    ].join(' && ')
+    const probeNodeVersion = async () => {
+      const probe = await docker(['run', '--rm', '--entrypoint', 'node', runtime.image, '-v'], 30_000)
+      return probe.exitCode === 0 ? probe.stdout.trim() || undefined : undefined
+    }
     const check = await docker(
-      ['run', '--rm', '-v', `${volume}:${inner}:ro`, runtime.image, 'test', '-f', bin],
+      ['run', '--rm', '-v', `${volume}:${inner}:ro`, '--entrypoint', 'sh', runtime.image, '-c', checkScript],
       60_000,
     )
     if (check.exitCode === 0) {
-      return { binPath: bin, nodeCommand: 'node', installed: false, volume, certsVolume }
+      const nodeVersion = await probeNodeVersion()
+      return { binPath: bin, nodeCommand: 'node', installed: false, volume, certsVolume, storeVolume, nodeVersion }
     }
     log(`installing ${pkg} + pnpm into docker volume ${volume} ...`)
     // 必须一次装完：分开装 pnpm 会把同一卷里的 DSH 清掉（npm 按 package.json 裁剪）。
+    // 这是沙箱里唯一需要联网的一步（profile 里的插件按本地路径装，不需要网络），
+    // 网络抖动时重试一次；npm 自己的 fetch 也放宽重试，避免一次超时就判死。
+    const npmInstall =
+      'npm install --omit=dev --no-audit --no-fund --foreground-scripts --fetch-retries=5 --fetch-timeout=120000'
     const installScript = [
       `cd ${inner}`,
       `printf '%s' '{"name":"dshq-sandbox-runtime","private":true,"dependencies":{"@deepseek-ai/dsh":"${version}","pnpm":"9"}}' > package.json`,
-      `printf '%s\n' 'ignore-workspace-root-check=true' 'manage-package-manager-versions=false' > ${inner}/.npmrc`,
+      `printf '%s\\n' 'ignore-workspace-root-check=true' 'manage-package-manager-versions=false' > ${inner}/.npmrc`,
       // DSH 依赖原生模块（node-addon-require-builtin），必须在 Linux 里跑安装脚本
       // 才能把平台预编译包链到 build/napi；跳过脚本会让它缺失。
-      `npm install --omit=dev --no-audit --no-fund --foreground-scripts`,
+      `(${npmInstall} || (echo 'dshq: npm install failed, retrying once...' && sleep 2 && ${npmInstall}))`,
     ].join(' && ')
     const install = await docker(
       [
@@ -707,13 +905,20 @@ export async function ensureSandboxDsh(options: {
         `sandbox: 无法在 ${runtime.backend} 内安装 ${pkg} + pnpm（需要网络）：${(install.stderr ?? '').slice(-600)}`,
       )
     }
-    return { binPath: bin, nodeCommand: 'node', installed: true, volume, certsVolume }
+    const nodeVersion = await probeNodeVersion()
+    return { binPath: bin, nodeCommand: 'node', installed: true, volume, certsVolume, storeVolume, nodeVersion }
   }
 
   // WSL：装在发行版自己的缓存目录里，之后以只读根运行。
+  // 缓存目录带版本，和 Docker 卷名同理：矩阵跑第二个版本时不能复用第一个
+  // 版本的 bin.js，否则报告写 A、实际跑 B。复用前还会再校验 package.json
+  // 里的版本，防止目录被手动改过。
+  if (!/^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version)) {
+    throw new Error(`sandbox: 非法的 DSH 版本号 "${version}"`)
+  }
   const distro = runtime.distro ?? DEFAULT_WSL_DISTRO
   const executable = resolveExecutable('wsl')
-  const innerCache = `/home/${process.env.USER || 'edy'}/.dshq/dsh-linux-cache`
+  const innerCache = `/home/${process.env.USER || 'edy'}/.dshq/dsh-linux-cache-${version.replace(/[^0-9A-Za-z._-]/g, '-')}`
   const bin = `${innerCache}/node_modules/@deepseek-ai/dsh/lib/bin.js`
   const script = [
     `mkdir -p ${innerCache}`,
@@ -721,10 +926,13 @@ export async function ensureSandboxDsh(options: {
     // pnpm 在 profile 目录里 add 时会把 link 当成 workspace root；
     // 写一份 userconfig 关掉这个检查（DSH 用 pnpm 管 profile）。
     `printf '%s\\n' 'ignore-workspace-root-check=true' 'manage-package-manager-versions=false' > ${innerCache}/.npmrc`,
-    `if [ ! -f ${bin} ] || [ ! -x ${innerCache}/node_modules/.bin/pnpm ]; then`,
-    `  printf '%s' '{"name":"dshq-sandbox-runtime","private":true,"dependencies":{"@deepseek-ai/dsh":"${version}","pnpm":"9"}}' > package.json`,
-    `  npm install --omit=dev --no-audit --no-fund --foreground-scripts || exit 1`,
+    // 三个条件都满足才算可复用：bin 存在、pnpm 存在、package.json 的版本一致。
+    `if [ -f ${bin} ] && [ -x ${innerCache}/node_modules/.bin/pnpm ] && node -e "const v=require('${innerCache}/node_modules/@deepseek-ai/dsh/package.json').version;process.exit(v==='${version}'?0:1)"; then`,
+    `  echo DSHQ_REUSED`,
+    `  exit 0`,
     `fi`,
+    `printf '%s' '{"name":"dshq-sandbox-runtime","private":true,"dependencies":{"@deepseek-ai/dsh":"${version}","pnpm":"9"}}' > package.json`,
+    `npm install --omit=dev --no-audit --no-fund --foreground-scripts --fetch-retries=5 --fetch-timeout=120000 || exit 1`,
     `test -f ${bin} && test -x ${innerCache}/node_modules/.bin/pnpm`,
   ].join('\n')
   const result = await execa(executable ?? 'wsl', ['-d', distro, '--', 'bash', '-lc', script], {
@@ -738,7 +946,56 @@ export async function ensureSandboxDsh(options: {
       `sandbox: 无法在 WSL 内安装 ${pkg}（需要网络）：${(result.stderr ?? '').slice(-500)}`,
     )
   }
-  return { binPath: bin, nodeCommand: 'node', installed: true }
+  return {
+    binPath: bin,
+    nodeCommand: 'node',
+    installed: !result.stdout.includes('DSHQ_REUSED'),
+    cacheDir: innerCache,
+  }
+}
+
+/** 沙箱容器都带 dshq-<宿主进程 PID>-<随机后缀> 的名字，方便追踪归属。 */
+const SANDBOX_CONTAINER_RE = /^dshq-(\d+)-[0-9a-f]{8}$/
+
+function hostProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // EPERM 说明进程还在，只是没权限发信号——不能当孤儿删。
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/**
+ * 清掉宿主进程已经不在的沙箱容器。
+ *
+ * 控制台被重启、CLI 被 taskkill 时，runInSandbox 的清理逻辑没有机会执行，
+ * 命名容器会一直留在 docker/podman 里占卷和 CPU。每次开跑前按名字里的
+ * PID 判断归属进程是否活着，孤儿直接删；存活进程的容器不碰（并发运行安全）。
+ */
+async function sweepStaleContainers(backend: string): Promise<void> {
+  const listed = await execa(backend, ['ps', '--format', '{{.Names}}'], {
+    reject: false,
+    timeout: 10_000,
+    windowsHide: true,
+    env: { ...process.env, ...CONTAINER_ENV },
+  }).catch(() => undefined)
+  if (!listed || listed.exitCode !== 0) return
+  for (const raw of (listed.stdout ?? '').split(/\r?\n/)) {
+    const name = raw.trim()
+    const match = SANDBOX_CONTAINER_RE.exec(name)
+    if (!match) continue
+    const pid = Number(match[1])
+    if (!Number.isFinite(pid) || pid <= 0) continue
+    if (pid === process.pid || hostProcessAlive(pid)) continue
+    await execa(backend, ['rm', '-f', name], {
+      reject: false,
+      timeout: 30_000,
+      windowsHide: true,
+      env: { ...process.env, ...CONTAINER_ENV },
+    }).catch(() => {})
+  }
 }
 
 export function createStaging(runtime: SandboxRuntime, hostJobDir: string): SandboxStaging {
@@ -765,7 +1022,15 @@ export async function runInSandbox(options: {
   env?: Record<string, string>
   volumes?: string[]
   certsVolume?: string
-}): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  storeVolume?: string
+}): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut?: boolean }> {
+  // 只在 Docker/Podman 上命名：超时后 execa 在 Windows 上只杀掉 docker 客户端
+  // （taskkill），容器里的进程还活着，不删就会一直占着卷和 CPU，
+  // 下一次安装会撞上残留的 pnpm。命名后超时直接 rm -f。
+  const name =
+    options.runtime.backend === 'docker' || options.runtime.backend === 'podman'
+      ? `dshq-${process.pid}-${randomUUID().slice(0, 8)}`
+      : undefined
   const args = buildSandboxArgs({
     runtime: options.runtime,
     pluginDir: options.pluginDir,
@@ -776,25 +1041,44 @@ export async function runInSandbox(options: {
     env: options.env,
     volumes: options.volumes,
     certsVolume: options.certsVolume,
+    storeVolume: options.storeVolume,
+    name,
   })
-  const result = await execa(options.runtime.backend, args, {
-    reject: false,
-    timeout: options.timeoutMs ?? 300_000,
-    all: true,
-    windowsHide: true,
-    env: { ...process.env, ...CONTAINER_ENV },
-  })
-  return {
-    exitCode: result.exitCode ?? 1,
-    stdout: result.stdout ?? '',
-    stderr: result.stderr ?? '',
+  if (name) await sweepStaleContainers(options.runtime.backend)
+  const cleanup = async () => {
+    if (!name) return
+    // 正常结束 `--rm` 已经删掉，这里删是兜底（幂等，失败不影响结果）。
+    await execa(options.runtime.backend, ['rm', '-f', name], {
+      reject: false,
+      timeout: 30_000,
+      windowsHide: true,
+      env: { ...process.env, ...CONTAINER_ENV },
+    }).catch(() => {})
+  }
+  try {
+    const result = await execa(options.runtime.backend, args, {
+      reject: false,
+      timeout: options.timeoutMs ?? 300_000,
+      all: true,
+      windowsHide: true,
+      env: { ...process.env, ...CONTAINER_ENV },
+    })
+    return {
+      exitCode: result.exitCode ?? 1,
+      stdout: result.stdout ?? '',
+      stderr: result.stderr ?? '',
+      timedOut: result.timedOut,
+    }
+  } finally {
+    // 每一次沙箱命令结束都清理容器：超时、异常、正常退出都走这里。
+    await cleanup()
   }
 }
 
 /** 用于日志 / 报告的简短描述。 */
 export function describeSandbox(runtime: SandboxRuntime): string {
   if (runtime.backend === 'wsl') {
-    return `wsl:${runtime.distro ?? DEFAULT_WSL_DISTRO} · ${runtime.wslMode ?? 'unshare'} · 只读根 · 独立命名空间 · 默认断网`
+    return `wsl:${runtime.distro ?? DEFAULT_WSL_DISTRO} · bubblewrap · 最小挂载 · 独立命名空间 · 默认断网`
   }
   if (runtime.backend === 'bwrap') {
     return 'bwrap · 只读根文件系统 · 独立命名空间 · 默认断网'

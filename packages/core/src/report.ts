@@ -26,6 +26,15 @@ export interface BuildReportInput {
 
 export function buildReport(input: BuildReportInput): Report {
   const { analysis, ledger, findings, scenarios, matrix, options } = input
+  // 报告里的 isolation 只说明「有没有隔离」；具体是哪一层看 isolationBackend。
+  // 选项里的 auto/docker/wsl 是「请求哪个后端」，不能直接写进报告。
+  const isolation = options.isolationBackend
+    ? options.isolationBackend === 'best-effort'
+      ? 'best-effort'
+      : 'sandbox'
+    : options.isolation === 'sandbox'
+      ? 'sandbox'
+      : 'best-effort'
   const scored = scoreFindings(findings, matrix, { allowUntested: options.allowUntested })
   const observedScored = scoreFindings(
     findings.filter((finding) => finding.evidenceStrength !== 'inferred'),
@@ -49,7 +58,7 @@ export function buildReport(input: BuildReportInput): Report {
       os: osName(),
       cwd: process.cwd(),
     },
-    isolation: options.isolation ?? 'best-effort',
+    isolation,
     ...(options.isolationBackend ? { isolationBackend: options.isolationBackend } : {}),
     runtime: options.runtime === 'dsh' || options.runtime === 'auto' ? 'dsh' : 'mock',
     score: scored.score,
@@ -182,13 +191,20 @@ export function renderHtml(report: Report): string {
     .join('')
 
   const matrixRows = (report.matrix ?? [])
-    .map(
-      (m) => `<tr>
+    .map((m) => {
+      const state = m.loaded
+        ? ['ok', 'loaded']
+        : m.incompatible
+          ? ['warn', 'skipped']
+          : m.blocked
+            ? ['warn', 'blocked']
+            : ['error', 'failed']
+      return `<tr>
         <td class="mono">${escapeHtml(m.dshVersion)}</td>
-        <td><span class="pill ${m.loaded ? 'ok' : 'error'}">${m.loaded ? 'loaded' : 'failed'}</span></td>
+        <td><span class="pill ${state[0]}">${state[1]}</span></td>
         <td class="muted mono">${escapeHtml(m.node)} / ${escapeHtml(m.os)}</td>
-      </tr>`,
-    )
+      </tr>`
+    })
     .join('')
 
   return `<!doctype html>

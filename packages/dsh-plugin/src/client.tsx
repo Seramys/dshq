@@ -57,8 +57,16 @@ function DshqPage() {
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frameRef.current?.contentWindow) return
-      const data = event.data as { type?: unknown } | null
+      const data = event.data as { type?: unknown; hash?: unknown } | null
       if (data?.type === 'dshq:ready') sendLayout()
+      // 控制台切换页签时回报 hash，面板记住它，重开回到同一页。
+      if (data?.type === 'dshq:navigate' && typeof data.hash === 'string') {
+        try {
+          if (/^#[\w/-]*$/.test(data.hash)) localStorage.setItem('dshq.panelHash', data.hash)
+        } catch {
+          // localStorage 不可用
+        }
+      }
     }
     window.addEventListener('message', onMessage)
     window.addEventListener('resize', sendLayout)
@@ -127,7 +135,7 @@ function DshqPage() {
         /* 控制台自带品牌栏、搜索和刷新；这里不再叠一层，避免重复。 */
         <iframe
           ref={frameRef}
-          src={`${CONSOLE_URL}/?embedded=1`}
+          src={`${CONSOLE_URL}/?embedded=1${readPanelHash()}`}
           title="dshq console"
           onLoad={sendLayout}
           style={{
@@ -218,6 +226,17 @@ function DshqPage() {
 }
 
 /** Sidebar entry icon; the shell passes { size, active }. */
+/** 面板记住上次停留的页签（组合 / 概览等），重开时回到同一页。 */
+function readPanelHash(): string {
+  try {
+    const stored = localStorage.getItem('dshq.panelHash')
+    if (stored && /^#[\w/-]*$/.test(stored)) return stored
+  } catch {
+    // localStorage 不可用
+  }
+  return ''
+}
+
 function DshqIcon(props: { size?: number; active?: boolean }) {
   const size = props.size ?? 16
   return (

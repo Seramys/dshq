@@ -138,7 +138,7 @@ function scanSpawns(content: string, file: string): SpawnSite[] {
   const out: SpawnSite[] = []
   // 不要匹配 `regex.exec()` / `obj.exec()`：只有独立的 exec( 或 child_process.exec(
   // 才是进程调用。前面的字符不能是标识符字符、`.` 或 `$`。
-  const re = /(?<![\w.$])(?:child_process\.)?(?:spawn|exec|execFile)\s*\(/g
+  const re = /(?<![\w.$])(?:child_process\.)?(?:spawn|exec|execFile)Sync?\s*\(/g
   let m: RegExpExecArray | null
   while ((m = re.exec(content))) {
     const line = lineAt(content, m.index)
@@ -281,6 +281,7 @@ export async function analyzePlugin(pluginDir: string): Promise<PluginAnalysis> 
   const pluginDeps: string[] = []
   const usedServices: string[] = []
   const spawns: SpawnSite[] = []
+  const envReads: string[] = []
   const leakRisks: LeakRisk[] = []
   let pluginName: string | undefined
 
@@ -311,6 +312,10 @@ export async function analyzePlugin(pluginDir: string): Promise<PluginAnalysis> 
       commands.push({ name: m.value, file: rel, line: m.line })
     }
     for (const m of matches(/ctx\.command\s*\(\s*\{[\s\S]{0,300}?name\s*:\s*['"`]([^'"`]+)['"`]/g, content)) {
+      commands.push({ name: m.value, file: rel, line: m.line })
+    }
+    // `ctx.commands.register({ name: 'x' })`：与 tools.register 同一套对象写法。
+    for (const m of matches(/ctx\.commands\.register\s*\(\s*\{[\s\S]{0,300}?name\s*:\s*['"`]([^'"`]+)['"`]/g, content)) {
       commands.push({ name: m.value, file: rel, line: m.line })
     }
 
@@ -344,6 +349,13 @@ export async function analyzePlugin(pluginDir: string): Promise<PluginAnalysis> 
     }
     for (const imp of scanImports(content)) imports.push(imp)
     for (const used of scanUsedServices(content)) usedServices.push(used)
+    // 环境变量读取：`process.env.KEY` 和 `process.env['KEY']` 都算。
+    for (const m of matches(/process\.env\.([A-Za-z_][A-Za-z0-9_]*)/g, content)) {
+      envReads.push(m.value)
+    }
+    for (const m of matches(/process\.env\[\s*['"]([^'"]+)['"]\s*\]/g, content)) {
+      envReads.push(m.value)
+    }
     // AST 优先：能排除 `regex.exec()`、按作用域识别清理、识别 { once } / AbortSignal。
     // 解析失败（例如只发布了压缩产物）时才退回正则。
     const astOk = !ast.failed
@@ -459,6 +471,7 @@ export async function analyzePlugin(pluginDir: string): Promise<PluginAnalysis> 
     },
     spawns,
     leakRisks,
+    envReads: [...new Set(envReads)],
     usedServices: uniqUsed,
     pluginName,
     entry,

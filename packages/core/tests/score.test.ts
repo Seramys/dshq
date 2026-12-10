@@ -44,6 +44,39 @@ describe('scoreFindings', () => {
     expect(result.score).toBeGreaterThanOrEqual(95)
   })
 
+  it('does not count declared-incompatible matrix cells against compatibility', () => {
+    const matrix = [
+      { dshVersion: '0.2.2-rc.5', node: 'v22', os: 'linux', loaded: true, findings: [] },
+      {
+        dshVersion: '0.2.2-rc.4',
+        node: 'v22',
+        os: 'linux',
+        loaded: false,
+        incompatible: true,
+        findings: [],
+      },
+    ]
+    const result = scoreFindings([], matrix, { allowUntested: true })
+    expect(result.dimensions.compatibility).toBe(100)
+    expect(result.coverage.compatibility).toBe('tested')
+    expect(result.badge).toBe('clean')
+  })
+
+  it('treats an all-incompatible matrix as untested rather than failed', () => {
+    const matrix = [
+      {
+        dshVersion: '0.2.2-rc.4',
+        node: 'v22',
+        os: 'linux',
+        loaded: false,
+        incompatible: true,
+        findings: [],
+      },
+    ]
+    const result = scoreFindings([], matrix, { allowUntested: true })
+    expect(result.coverage.compatibility).toBe('untested')
+  })
+
   it('cannot be clean without a compatibility matrix unless allowed', () => {
     const strict = scoreFindings([])
     expect(strict.badge).toBe('warning')

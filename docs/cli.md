@@ -232,6 +232,14 @@ warn  effects/no-leak-on-unload  可能的泄漏点：listener:src/index.ts:27
 | `dshq doctor --scenario "scenarios/*.yaml"` | 体检时跑场景 |
 | `dshq test --scenario <glob>` | 只跑场景，输出 PASS/FAIL |
 | `dshq matrix --dsh 0.2.3,0.3.0` | 单独跑矩阵 |
+| `dshq matrix --dsh 0.2.2-rc.5 --real --sandbox` | 矩阵的每个版本都在沙箱里真实运行 |
+| `dshq compose <dirs...> --mode real --sandbox --dsh-version 0.2.2-rc.5` | 组合测试跑在沙箱里，装的就是你选的桌面版本 |
+| `dshq compose <dirs...> --dry-run` | 静态对比一组插件的声明面冲突 |
+| `dshq compose <dirs...>` | 共享 mock 上下文里真跑 apply()，找跨插件注册冲突 |
+| `dshq compose <dirs...> --mode real` | 真实 DSH 进程里加载整组插件 |
+| `dshq compose ... --mode real --dsh latest,alpha` | 按用户选择的版本矩阵逐个下载并执行 |
+| `dshq compose --from-profile <name>` | 组合测试本机 profile 里已装的第三方插件 |
+| `dshq compose npm:pkg@ver gh:owner/repo` | 组合远程插件：下载到临时沙箱，不碰本机 profile |
 | `dshq profile --report <json>` | 聚合 trace 的耗时、token、成本 |
 | `dshq report --report <json> --out <html>` | 生成独立 HTML 报告 |
 | `dshq badge --report <json> --out <svg>` | 生成 SVG 徽章 |
@@ -256,7 +264,8 @@ warn  effects/no-leak-on-unload  可能的泄漏点：listener:src/index.ts:27
 | `--strict` | 把 inferred 发现也纳入严格判定 |
 | `--allow-network` | 允许插件声明外部进程 / 网络行为 |
 | `--allow-untested` | 没有版本矩阵时也允许 clean 徽章 |
-| `--sandbox` | 把报告标为沙箱隔离（企业环境） |
+| `--isolation auto \| docker \| wsl \| best-effort` | 执行环境；默认 `auto`（Docker → WSL2 → best-effort） |
+| `--sandbox` | `--isolation auto` 的别名（兼容旧脚本） |
 | `--fail-on error \| warning \| never` | `check` 的退出码策略 |
 | `--include-core` | 把 `@deepseek-ai/*` 自身的插件也算进扫描 |
 
@@ -283,7 +292,7 @@ warn  effects/no-leak-on-unload  可能的泄漏点：listener:src/index.ts:27
 
 ## 沙箱：`dshq sandbox doctor`
 
-`--sandbox` 走三层阶梯，`sandbox doctor` 会打印每一层的检测结果：
+真实运行默认按 `--isolation auto` 走三层阶梯；显式指定（如 `--isolation docker`）时不降级，环境不可用会直接报错。`sandbox doctor` 会打印每一层的检测结果：
 
 ```bash
 dshq sandbox doctor

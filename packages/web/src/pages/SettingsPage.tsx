@@ -1,7 +1,22 @@
-import { Check, Copy, Moon, ShieldCheck, Sun, Terminal } from 'lucide-react'
-import { useState } from 'react'
+import {
+  ArrowUp,
+  Box,
+  Check,
+  Copy,
+  Download,
+  HardDrive,
+  Loader2,
+  Moon,
+  RefreshCw,
+  ShieldAlert,
+  Sun,
+  Terminal,
+} from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { Badge, Button, Card, SectionHeader, Switch } from '@/components/ui'
 import { useToast } from '@/components/Toaster'
+import type { IsolationChoice } from '@/lib/engine'
+import { applyUpdate, checkUpdate, fetchUpdateInfo, type UpdateInfo } from '@/lib/update'
 import {
   DEFAULT_REGISTRY_URL,
   getRegistryToken,
@@ -72,16 +87,33 @@ export default function SettingsPage({
   onThemeChange,
   reduceMotion,
   onReduceMotion,
+  isolation,
+  onIsolationChange,
 }: {
   theme: Theme
   onThemeChange: (theme: Theme) => void
   reduceMotion: boolean
   onReduceMotion: (value: boolean) => void
+  isolation: IsolationChoice
+  onIsolationChange: (value: IsolationChoice) => void
 }) {
   const toast = useToast()
   const [registryUrl, setRegistryUrl] = useState(() => getRegistryUrl())
   const [registryToken, setRegistryToken] = useState(() => getRegistryToken())
   const [registryState, setRegistryState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle')
+  const [update, setUpdate] = useState<UpdateInfo | null>(null)
+  const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'updating'>('idle')
+  const [updateMessage, setUpdateMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchUpdateInfo().then((info) => {
+      if (!cancelled && info) setUpdate(info)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const saveRegistry = () => {
     setRegistryConfig(registryUrl, registryToken)
@@ -168,35 +200,83 @@ export default function SettingsPage({
         </Card>
 
         <Card className="p-5">
-          <SectionHeader title="隔离" subtitle="报告会标注实际使用的隔离级别" />
-          <div className="flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[var(--warn-bg)] text-[var(--warn-fg)]">
-              <ShieldCheck className="h-4 w-4" strokeWidth={1.9} />
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[12px] font-medium">尽力隔离（默认）</span>
-                <Badge tone="warning" dot={false}>
-                  默认
-                </Badge>
-              </div>
-              <p className="mt-1 text-[10px] leading-relaxed text-[var(--text-tertiary)]">
-                临时工作目录、临时 DSH 主目录、默认断网、资源与时间限制、结束时结束整个进程树。它
-                <strong className="text-[var(--text-secondary)]">不是安全边界</strong>
-                ，不能用来跑真正恶意的代码。
-              </p>
-            </div>
-          </div>
-          <div className="mt-2 flex items-start gap-3 rounded-xl border border-dashed border-[var(--border-strong)] p-3 opacity-70">
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[var(--surface-hover)] text-[var(--text-secondary)]">
-              <ShieldCheck className="h-4 w-4" strokeWidth={1.9} />
-            </span>
-            <div>
-              <div className="text-[12px] font-medium">沙箱隔离 · 企业版</div>
-              <p className="mt-1 text-[10px] leading-relaxed text-[var(--text-tertiary)]">
-                容器 / Firecracker / gVisor。企业控制面默认启用，报告里会标注「沙箱隔离」。
-              </p>
-            </div>
+          <SectionHeader
+            title="默认执行环境"
+            subtitle="每次运行前还会再确认一次；报告会标注实际使用的后端"
+          />
+          <div className="space-y-2">
+            {(
+              [
+                {
+                  key: 'docker',
+                  label: 'Docker 容器',
+                  icon: Box,
+                  tag: '默认',
+                  description:
+                    '隔离最彻底：独立文件系统、网络与进程空间。需要本机已启动 Docker Desktop。',
+                },
+                {
+                  key: 'wsl',
+                  label: 'WSL2',
+                  icon: HardDrive,
+                  tag: undefined,
+                  description:
+                    '在 WSL 发行版里运行，有 VM 边界和只读根。适合 Windows 没有 Docker 的环境。',
+                },
+                {
+                  key: 'best-effort',
+                  label: '尽力隔离',
+                  icon: ShieldAlert,
+                  tag: undefined,
+                  description:
+                    '直接在本机运行：临时目录、默认断网、资源限制。不是安全边界，只测可信插件。',
+                },
+              ] as const
+            ).map((option) => {
+              const active = isolation === option.key
+              const Icon = option.icon
+              return (
+                <button
+                  key={option.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onIsolationChange(option.key)}
+                  className={cn(
+                    'flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#635BFF]/40',
+                    active
+                      ? 'border-[#635BFF] bg-[#635BFF]/5'
+                      : 'border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'grid h-8 w-8 shrink-0 place-items-center rounded-lg',
+                      active
+                        ? 'bg-[#635BFF]/10 text-[#635BFF]'
+                        : 'bg-[var(--surface-hover)] text-[var(--text-secondary)]',
+                    )}
+                  >
+                    <Icon className="h-4 w-4" strokeWidth={1.9} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className="text-[12px] font-medium">{option.label}</span>
+                      {option.tag ? (
+                        <Badge tone="neutral" dot={false}>
+                          {option.tag}
+                        </Badge>
+                      ) : null}
+                    </span>
+                    <span className="mt-1 block text-[10px] leading-relaxed text-[var(--text-tertiary)]">
+                      {option.description}
+                    </span>
+                  </span>
+                  {active ? (
+                    <Check className="mt-1 h-3.5 w-3.5 shrink-0 text-[var(--ok-fg)]" />
+                  ) : null}
+                </button>
+              )
+            })}
           </div>
         </Card>
       </div>
@@ -294,9 +374,9 @@ export default function SettingsPage({
         <SectionHeader title="关于" subtitle="DSHQ — DSH 插件质量平台" />
         <div className="grid gap-2 text-[11px] sm:grid-cols-3">
           {[
+            ['当前版本', update?.current ?? '—'],
             ['报告格式', 'v1（已冻结）'],
             ['输出', 'JSON · HTML · SVG 徽章'],
-            ['规则', '15 条（首版）'],
           ].map(([label, value]) => (
             <div
               key={label}
@@ -309,7 +389,61 @@ export default function SettingsPage({
             </div>
           ))}
         </div>
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={updateState !== 'idle'}
+            onClick={async () => {
+              setUpdateState('checking')
+              setUpdateMessage(null)
+              const result = await checkUpdate(true)
+              setUpdate(result.info)
+              setUpdateState('idle')
+              if (!result.info) {
+                setUpdateMessage(
+                  result.failure?.kind === 'stale-console'
+                    ? result.failure.message
+                    : `检查失败：${result.failure?.message ?? '控制台不可用'}`,
+                )
+              } else if (result.info.reason) {
+                setUpdateMessage(`检查失败：${result.info.reason}`)
+              } else if (result.info.hasUpdate) {
+                setUpdateMessage(`发现新版本 ${result.info.latest}（当前 ${result.info.current}）。`)
+              } else {
+                setUpdateMessage(`已是最新版本 ${result.info.current}。`)
+              }
+            }}
+          >
+            {updateState === 'checking' ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3 w-3" />
+            )}
+            检查更新
+          </Button>
+          {update?.hasUpdate && (
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={updateState !== 'idle'}
+              onClick={async () => {
+                setUpdateState('updating')
+                const result = await applyUpdate()
+                setUpdateState('idle')
+                setUpdateMessage(result.message)
+                toast(result.message, result.ok ? 'success' : 'error')
+                if (result.ok) setUpdate({ ...update, hasUpdate: false, current: update.latest })
+              }}
+            >
+              {updateState === 'updating' ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Download className="h-3 w-3" />
+              )}
+              下载并更新到 {update.latest}
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -325,6 +459,23 @@ export default function SettingsPage({
             Cordis 论文
           </Button>
         </div>
+        {updateMessage && (
+          <div
+            className={cn(
+              'mt-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px]',
+              update?.hasUpdate
+                ? 'border-[var(--brand-border)] bg-[var(--brand-bg)] text-[var(--brand-fg)]'
+                : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]',
+            )}
+          >
+            {update?.hasUpdate ? (
+              <ArrowUp className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>{updateMessage}</span>
+          </div>
+        )}
       </Card>
     </div>
   )

@@ -1,0 +1,6 @@
+{
+  "minPassRate": 1,
+  "forbidCapabilities": ["net", "process"],
+  "forbidVerdicts": ["broken", "degraded"],
+  "severity": "error"
+}

@@ -63,6 +63,23 @@ export interface ServeOptions {
   getStatus?: () => unknown
   /** Queue a run and return the new status. */
   run?: (body: unknown) => Promise<unknown> | unknown
+  /** Probe one isolation backend before the UI starts a run. */
+  checkIsolation?: (backend: string) => Promise<unknown> | unknown
+  /** 本机有哪些 DSH profile，以及各自装了哪些第三方插件。 */
+  listProfiles?: () => Promise<unknown> | unknown
+  /** 版本更新检查（只读 npm，不安装）。 */
+  checkUpdate?: (force?: boolean) => Promise<unknown> | unknown
+  /** 执行更新（仅在用户点击时调用）。 */
+  applyUpdate?: () => Promise<unknown> | unknown
+  /** Registry 组合列表代理（避免前端跨源与 token 暴露）。 */
+  registryUrl?: string
+  /** 组合测试任务队列（可视化下发，外部子进程执行）。 */
+  compose?: {
+    submit: (request: unknown) => unknown
+    list: () => unknown
+    get: (id: string) => unknown
+    cancel: (id: string) => unknown
+  }
 }
 
 async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
@@ -109,6 +126,169 @@ export async function serveWeb(
       } catch (error) {
         res.writeHead(500, { ...headers, 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+
+    if (url.pathname === '/api/isolation' && options.checkIsolation) {
+      try {
+        const backend = url.searchParams.get('backend') ?? 'auto'
+        res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify(await options.checkIsolation(backend)))
+      } catch (error) {
+        res.writeHead(500, { ...headers, 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+
+    if (url.pathname.startsWith('/compose/') && options.registryUrl) {
+      try {
+        const response = await fetch(`${options.registryUrl}${url.pathname}`)
+        const body = await response.text()
+        res.writeHead(response.status, { ...headers, 'Content-Type': 'text/html; charset=utf-8' })
+        res.end(body)
+      } catch (error) {
+        res.writeHead(502, { ...headers, 'Content-Type': 'text/plain; charset=utf-8' })
+        res.end(error instanceof Error ? error.message : String(error))
+      }
+      return
+    }
+
+    if (url.pathname === '/api/profiles' && options.listProfiles) {
+      try {
+        res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify(await options.listProfiles()))
+      } catch (error) {
+        res.writeHead(500, { ...headers, 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+
+    if (url.pathname === '/api/update' && options.checkUpdate) {
+      try {
+        const force = url.searchParams.get('force') === '1'
+        res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify(await options.checkUpdate(force)))
+      } catch (error) {
+        res.writeHead(500, { ...headers, 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+
+    if (url.pathname === '/api/update/apply' && options.applyUpdate && req.method === 'POST') {
+      try {
+        res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify(await options.applyUpdate()))
+      } catch (error) {
+        res.writeHead(500, { ...headers, 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+
+    if (url.pathname === '/api/registry/compose' && options.registryUrl) {
+      try {
+        const target = new URL('/api/compose', options.registryUrl)
+        const plugins = url.searchParams.get('plugins')
+        if (plugins) target.searchParams.set('plugins', plugins)
+        const response = await fetch(target, { headers: { accept: 'application/json' } })
+        const body = await response.text()
+        res.writeHead(response.status, {
+          ...headers,
+          'Content-Type': 'application/json; charset=utf-8',
+        })
+        res.end(body)
+      } catch (error) {
+        res.writeHead(502, { ...headers, 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+
+    if (url.pathname.startsWith('/api/compose') && options.compose) {
+      const respond = (status: number, body: unknown) => {
+        res.writeHead(status, { ...headers, 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify(body))
+      }
+      try {
+        if (url.pathname === '/api/compose' && req.method === 'POST') {
+          respond(202, await options.compose.submit(await readJsonBody(req)))
+          return
+        }
+        if (url.pathname === '/api/compose' && req.method === 'GET') {
+          respond(200, await options.compose.list())
+          return
+        }
+        const streamMatch = /^\/api\/compose\/([^/]+)\/stream$/.exec(url.pathname)
+        if (streamMatch) {
+          const id = decodeURIComponent(streamMatch[1])
+          res.writeHead(200, {
+            ...headers,
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            Connection: 'keep-alive',
+            'Cache-Control': 'no-store',
+          })
+          let closed = false
+          let sentLogs = 0
+          const tick = async () => {
+            if (closed) return
+            const job = (await options.compose!.get(id)) as
+              | { state?: string; logs?: Array<{ at: string; phase: string; detail: string }>; report?: unknown; error?: string; refused?: boolean }
+              | undefined
+            if (!job) {
+              res.write(`event: error\ndata: {"error":"job not found"}\n\n`)
+              closed = true
+              res.end()
+              return
+            }
+            const logs = job.logs ?? []
+            for (const entry of logs.slice(sentLogs)) {
+              res.write(`event: log\ndata: ${JSON.stringify(entry)}\n\n`)
+            }
+            sentLogs = logs.length
+            if (job.state && job.state !== 'running' && job.state !== 'queued') {
+              res.write(
+                `event: done\ndata: ${JSON.stringify({
+                  state: job.state,
+                  report: job.report,
+                  error: job.error,
+                  refused: job.refused,
+                })}\n\n`,
+              )
+              closed = true
+              res.end()
+              return
+            }
+            setTimeout(() => void tick(), 400)
+          }
+          void tick()
+          req.on('close', () => {
+            closed = true
+          })
+          return
+        }
+
+        const match = /^\/api\/compose\/([^/]+)$/.exec(url.pathname)
+        if (match) {
+          const id = decodeURIComponent(match[1])
+          if (req.method === 'DELETE') {
+            respond(200, (await options.compose.cancel(id)) ?? { error: 'not found' })
+            return
+          }
+          const job = await options.compose.get(id)
+          if (!job) {
+            respond(404, { error: 'job not found' })
+            return
+          }
+          respond(200, job)
+          return
+        }
+        respond(404, { error: 'unknown compose endpoint' })
+      } catch (error) {
+        respond(400, { error: error instanceof Error ? error.message : String(error) })
       }
       return
     }

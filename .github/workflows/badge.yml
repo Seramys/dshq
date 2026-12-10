@@ -9,7 +9,7 @@
 #   on: [push, pull_request]
 #   jobs:
 #     quality:
-#       uses: Seramys/dshq/.github/workflows/badge.yml@v1
+#       uses: Seramys/dshq/.github/workflows/badge.yml@v2
 #
 # README 引用 GitHub 自带的徽章（不需要任何额外权限）：
 #
@@ -23,7 +23,7 @@
 #     contents: write          # 只有 publish 任务用得到
 #   jobs:
 #     quality:
-#       uses: Seramys/dshq/.github/workflows/badge.yml@v1
+#       uses: Seramys/dshq/.github/workflows/badge.yml@v2
 #       with:
 #         publish-badge: true
 #
@@ -90,15 +90,20 @@ jobs:
         with:
           node-version: 22
 
+      # 这里必须传 fail-on: never，由后面的「Decide the exit code」统一判。
+      # 不传的话 action 用默认的 error：只要有一个 error finding，这个 step
+      # 直接失败，后面按调用方 fail-on 判的步骤根本跑不到，调用方写
+      # fail-on: broken 也会被按 error 拦下。
       - name: Run the static gate
         id: gate
-        uses: Seramys/dshq@v1
+        uses: Seramys/dshq@v2
         with:
           plugin: ${{ inputs.plugin }}
           real: "false"
           allow-untested: "true"
           accept: ${{ inputs.accept }}
           report: dshq-report.json
+          fail-on: never
 
       - name: Read the result
         id: report
@@ -137,7 +142,7 @@ jobs:
             *) echo "::error::unknown fail-on: $FAIL_ON"; exit 1 ;;
           esac
 
-      # 报告由 `Seramys/dshq@v1` 自己上传成 artifact（名字 dshq-report），
+      # 报告由 `Seramys/dshq@v2` 自己上传成 artifact（名字 dshq-report），
       # 这里不要再传一次同名 artifact：同一个 workflow run 里重名会 409
       # Conflict，整步失败。
 

@@ -1,4 +1,11 @@
-export type ViewKind = 'overview' | 'plugins' | 'matrix' | 'registry' | 'enterprise' | 'settings'
+export type ViewKind =
+  | 'overview'
+  | 'plugins'
+  | 'matrix'
+  | 'compose'
+  | 'registry'
+  | 'enterprise'
+  | 'settings'
 
 export interface View {
   kind: ViewKind
@@ -9,6 +16,7 @@ export function breadcrumb(view: View, pluginName?: string): string {
   if (view.kind === 'overview') return '观测 / 概览'
   if (view.kind === 'plugins') return '观测 / 插件'
   if (view.kind === 'matrix') return '观测 / 版本矩阵'
+  if (view.kind === 'compose') return '观测 / 组合测试'
   if (view.kind === 'registry') return '治理 / 注册表'
   if (view.kind === 'enterprise') return '治理 / 企业策略'
   if (view.kind === 'settings') return '治理 / 设置'

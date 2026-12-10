@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   quality:
-    uses: Seramys/dshq/.github/workflows/badge.yml@v1
+    uses: Seramys/dshq/.github/workflows/badge.yml@v2
 ```
 
 它在默认分支上跑完检查后，把徽章推到 `gh-pages`。README 引用那一份：
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: Seramys/dshq@v1
+      - uses: Seramys/dshq@v2
         with:
           plugin: .
           allow-untested: "true"
@@ -170,3 +170,41 @@ DSHQ_CLI_SHA512: 5bcafa84…
 | `versions` | 逗号分隔，例如 `0.2.2-rc.5,0.2.3-alpha.4` |
 | `real` | 是否真实安装/启动 DSH（默认 true） |
 | `publish` | 是否把报告发布到 registry（需要 secrets） |
+
+
+## 组合测试（compose 模式）
+
+同一个 action 支持 `mode: compose`：对一组插件跑组合测试，输出 PR 评论、分享页与徽章。
+
+```yaml
+name: dshq compose
+on: [pull_request]
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: Seramys/dshq@v2
+        with:
+          mode: compose
+          sources: |
+            ./plugins/a
+            npm:dsh-cost@0.1.0
+          dsh-versions: latest,alpha
+          compose-mode: real
+          policy: dshq.policy.json
+          registry: http://127.0.0.1:4323
+          registry-token: ${{ secrets.DSHQ_REGISTRY_TOKEN }}
+          baseline: baseline/compose.json   # 可选：上一次的组合报告
+```
+
+行为：
+
+- 逐版本下载对应 DSH 并执行；远程插件无沙箱后端会直接拒绝（exit 3）。
+- PR 评论包含版本矩阵、冲突、最小失败集、策略违规与分享/徽章链接。
+- `baseline` 存在时自动跑 `compose-diff`，**只有引入回归才让 action 失败**。
+- 报告目录（每个版本一份 + `compose.json`）作为 `dshq-compose` artifact 上传。

@@ -51,3 +51,20 @@ dshq badge --report dshq-report.json --out badge.svg
 ---
 
 **English** — DSHQ is the quality gate and certification layer for DeepSeek Harness (DSH) plugins: real load/unload, effect leaks, lifecycle order, HMR residue, a cross-version matrix, a reproducible report, a clean/warning/broken score, a README badge and a CI exit code.
+
+
+## 组合测试（面板内）
+
+面板侧注册了 `dshq_compose` 工具：把组合任务交给本地控制台的 `/api/compose`
+队列（外部子进程执行），轮询到结束返回结论。**不在 DSH 宿主里跑插件代码。**
+
+```
+dshq_compose({ profile: "web", mode: "static" })
+dshq_compose({ sources: "npm:a@1,npm:b@2", mode: "mock" })
+dshq_compose({ profile: "web", mode: "real", versions: "latest,alpha" })
+```
+
+返回 `verdict`、`conflicts` 数量、`keep` / `drop` 建议；远程源缺沙箱时返回
+`refused: true` 并提示安装 Docker。
+
+面板会记住上次停留的页签（`#/compose` 等），重开回到同一页。

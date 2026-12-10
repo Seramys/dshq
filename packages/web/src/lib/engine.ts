@@ -62,9 +62,37 @@ export interface ScenarioOption {
   plugin?: string
 }
 
-export type RunRequest =
+/** 执行环境。auto 是 CLI 默认的自动阶梯，界面上只让用户选后三种。 */
+export type IsolationMode = 'auto' | 'docker' | 'wsl' | 'best-effort'
+export type IsolationChoice = 'docker' | 'wsl' | 'best-effort'
+
+export interface IsolationStatus {
+  backend: IsolationChoice
+  available: boolean
+  installed?: boolean
+  running?: boolean
+  reason: string
+  downloadUrl?: string
+  startHint?: string
+}
+
+export type RunRequest = (
   | { mode: 'all' | 'matrix' | 'cancel'; versions?: string[] }
   | { mode: 'scenario'; plugin: string; scenarios: string[] }
+) & { isolation?: IsolationMode }
+
+/** 运行前探测执行环境：装没装、启没启动、缺什么。 */
+export async function checkIsolation(backend: IsolationChoice): Promise<IsolationStatus | null> {
+  try {
+    const response = await fetch(`/api/isolation?backend=${encodeURIComponent(backend)}`, {
+      cache: 'no-store',
+    })
+    if (!response.ok) return null
+    return (await response.json()) as IsolationStatus
+  } catch {
+    return null
+  }
+}
 
 export async function runEngine(request: RunRequest): Promise<EngineStatus | null> {
   try {
