@@ -71,6 +71,8 @@ export interface ServeOptions {
   checkUpdate?: (force?: boolean) => Promise<unknown> | unknown
   /** 执行更新（仅在用户点击时调用）。 */
   applyUpdate?: () => Promise<unknown> | unknown
+  /** 更新进度（界面轮询它画进度条）。 */
+  updateProgress?: () => unknown
   /** Registry 组合列表代理（避免前端跨源与 token 暴露）。 */
   registryUrl?: string
   /** 组合测试任务队列（可视化下发，外部子进程执行）。 */
@@ -179,9 +181,19 @@ export async function serveWeb(
     }
 
     if (url.pathname === '/api/update/apply' && options.applyUpdate && req.method === 'POST') {
+      // 立刻返回「已开始」，安装可能要好几分钟；界面轮询 /api/update/progress。
+      res.writeHead(202, { ...headers, 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ ok: true, started: true }))
+      void Promise.resolve(options.applyUpdate()).catch(() => {
+        // 进度对象里已经记录了失败原因，这里不再二次处理。
+      })
+      return
+    }
+
+    if (url.pathname === '/api/update/progress' && options.updateProgress) {
       try {
         res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify(await options.applyUpdate()))
+        res.end(JSON.stringify(options.updateProgress()))
       } catch (error) {
         res.writeHead(500, { ...headers, 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))

@@ -16,7 +16,13 @@ import { useEffect, useState } from 'react'
 import { Badge, Button, Card, SectionHeader, Switch } from '@/components/ui'
 import { useToast } from '@/components/Toaster'
 import type { IsolationChoice } from '@/lib/engine'
-import { applyUpdate, checkUpdate, fetchUpdateInfo, type UpdateInfo } from '@/lib/update'
+import {
+  checkUpdate,
+  fetchUpdateInfo,
+  runUpdateWithProgress,
+  type UpdateInfo,
+  type UpdateProgress,
+} from '@/lib/update'
 import {
   DEFAULT_REGISTRY_URL,
   getRegistryToken,
@@ -89,6 +95,8 @@ export default function SettingsPage({
   onReduceMotion,
   isolation,
   onIsolationChange,
+  progress,
+  onProgressChange,
 }: {
   theme: Theme
   onThemeChange: (theme: Theme) => void
@@ -96,6 +104,9 @@ export default function SettingsPage({
   onReduceMotion: (value: boolean) => void
   isolation: IsolationChoice
   onIsolationChange: (value: IsolationChoice) => void
+  /** 更新进度由 App 持有，设置页和右上角共用同一份。 */
+  progress: UpdateProgress | null
+  onProgressChange: (progress: UpdateProgress | null) => void
 }) {
   const toast = useToast()
   const [registryUrl, setRegistryUrl] = useState(() => getRegistryUrl())
@@ -380,12 +391,30 @@ export default function SettingsPage({
           ].map(([label, value]) => (
             <div
               key={label}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2"
+              className="relative overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2"
             >
               <div className="text-[9px] tracking-[.02em] text-[var(--text-tertiary)]">
                 {label}
               </div>
-              <div className="mt-0.5 font-medium">{value}</div>
+              <div className="mt-0.5 flex items-baseline gap-1.5 font-medium">
+                <span>{value}</span>
+                {label === '当前版本' && progress?.running && (
+                  <span
+                    className="text-[10px] font-semibold tabular-nums text-[var(--brand-fg)]"
+                    aria-live="polite"
+                  >
+                    {Math.round(progress.percent)}%
+                  </span>
+                )}
+              </div>
+              {/* 进度条贴着卡片底边，和百分比一起更新。 */}
+              {label === '当前版本' && progress?.running && (
+                <span
+                  className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--brand-fg)] transition-[width] duration-500"
+                  style={{ width: `${Math.max(2, Math.min(100, progress.percent))}%` }}
+                  aria-hidden="true"
+                />
+              )}
             </div>
           ))}
         </div>
@@ -429,13 +458,15 @@ export default function SettingsPage({
               disabled={updateState !== 'idle'}
               onClick={async () => {
                 setUpdateState('updating')
-                const result = await applyUpdate()
+                setUpdateMessage('正在更新…')
+                const result = await runUpdateWithProgress(onProgressChange)
+                onProgressChange(null)
                 setUpdateState('idle')
                 setUpdateMessage(result.message)
                 toast(result.message, result.ok ? 'success' : 'error')
                 if (result.ok) setUpdate({ ...update, hasUpdate: false, current: update.latest })
                 // 控制台会自己退出并由插件重新拉起，页面等新进程起来后自动刷新。
-                if (result.restart) setTimeout(() => window.location.reload(), 5000)
+                if (result.restart) setTimeout(() => window.location.reload(), 6000)
               }}
             >
               {updateState === 'updating' ? (
@@ -443,7 +474,9 @@ export default function SettingsPage({
               ) : (
                 <Download className="h-3 w-3" />
               )}
-              下载并更新到 {update.latest}
+              {updateState === 'updating' && progress
+                ? `更新中 ${Math.round(progress.percent)}%`
+                : `下载并更新到 ${update.latest}`}
             </Button>
           )}
           <Button

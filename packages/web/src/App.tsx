@@ -9,7 +9,13 @@ import { useToast } from '@/components/Toaster'
 import RunIsolationDialog from '@/components/RunIsolationDialog'
 import { Card } from '@/components/ui'
 import { loadReports } from '@/lib/data'
-import { applyUpdate, checkUpdate, UPDATE_POLL_MS, type UpdateInfo } from '@/lib/update'
+import {
+  checkUpdate,
+  runUpdateWithProgress,
+  UPDATE_POLL_MS,
+  type UpdateInfo,
+  type UpdateProgress,
+} from '@/lib/update'
 import {
   engineEndpointAvailable,
   fetchEngineStatus,
@@ -289,10 +295,20 @@ export default function App() {
     }
   }, [])
 
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null)
+
   const runUpdate = async () => {
-    const result = await applyUpdate()
+    if (updateProgress?.running) return
+    setUpdateProgress({ running: true, stage: 'prepare', percent: 2, message: '准备更新…' })
+    const result = await runUpdateWithProgress(setUpdateProgress)
     toast(result.message, result.ok ? 'success' : 'error')
     if (result.ok) setUpdateInfo(null)
+    if (result.restart) {
+      // 控制台正在重启；等插件把它拉起来后自动刷新。
+      setTimeout(() => window.location.reload(), 6000)
+      return
+    }
+    setUpdateProgress(null)
   }
 
   useEffect(() => {
@@ -415,6 +431,8 @@ export default function App() {
           setIsolation(value)
           writeIsolation(value)
         }}
+        progress={updateProgress}
+        onProgressChange={setUpdateProgress}
       />
     )
   })()
@@ -430,6 +448,7 @@ export default function App() {
         placement={placement}
         navLayout={navLayout}
         update={updateInfo ? { latest: updateInfo.latest } : null}
+        updateProgress={updateProgress}
         onUpdate={() => void runUpdate()}
         onTogglePlacement={() => {
           const next = nextLayout(navLayout, width, { hostSidebarOpen })

@@ -38,6 +38,7 @@ export default function TitleBar({
   onTogglePlacement,
   embedded = false,
   update,
+  updateProgress,
   onUpdate,
 }: {
   active: ViewKind
@@ -53,6 +54,8 @@ export default function TitleBar({
   embedded?: boolean
   /** 有新版本时才传：右上角出现「↑ 更新」。 */
   update?: { latest: string } | null
+  /** 更新进行中：按钮变成进度显示，避免用户以为卡住了。 */
+  updateProgress?: { running: boolean; percent: number; message: string } | null
   onUpdate?: () => void
 }) {
   return (
@@ -102,7 +105,23 @@ export default function TitleBar({
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        {update && (
+        {update && updateProgress?.running && (
+          <div
+            className="relative flex items-center gap-1 overflow-hidden rounded-full border border-[var(--brand-border)] bg-[var(--brand-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--brand-fg)]"
+            title={updateProgress.message}
+            aria-live="polite"
+          >
+            {/* 进度条铺在按钮底下，百分比和文案照常可读。 */}
+            <span
+              className="absolute inset-y-0 left-0 bg-[var(--brand-fg)] opacity-15 transition-[width] duration-500"
+              style={{ width: `${Math.max(4, Math.min(100, updateProgress.percent))}%` }}
+              aria-hidden="true"
+            />
+            <RefreshCw className="relative h-3 w-3 animate-spin" />
+            <span className="relative tabular-nums">{Math.round(updateProgress.percent)}%</span>
+          </div>
+        )}
+        {update && !updateProgress?.running && (
           <button
             type="button"
             onClick={onUpdate}

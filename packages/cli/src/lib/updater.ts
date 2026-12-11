@@ -30,6 +30,47 @@ export interface ApplyUpdateResult {
   restart?: boolean
 }
 
+/** 更新过程的实时状态；界面轮询它来画进度条。 */
+export interface UpdateProgress {
+  running: boolean
+  /** prepare | download | verify | restart | done | failed */
+  stage: string
+  percent: number
+  message: string
+  startedAt?: string
+  finishedAt?: string
+  result?: ApplyUpdateResult
+}
+
+let progress: UpdateProgress = {
+  running: false,
+  stage: 'idle',
+  percent: 0,
+  message: '',
+}
+
+export function getUpdateProgress(): UpdateProgress {
+  return progress
+}
+
+function setProgress(patch: Partial<UpdateProgress>): void {
+  progress = { ...progress, ...patch }
+}
+
+/**
+ * 在子进程运行期间把百分比往前推。
+ *
+ * npm / pnpm 不会告诉我们真实进度，但「一直停在 0%」和「缓慢前进」对用户的
+ * 体感差别很大。按时间估算，封顶在 cap，真到下一步时再跳上去。
+ */
+function ticker(cap: number, step = 2, everyMs = 700): () => void {
+  const timer = setInterval(() => {
+    if (progress.percent < cap) setProgress({ percent: Math.min(cap, progress.percent + step) })
+  }, everyMs)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
+
 export function currentVersion(): string {
   // 测试用：DSHQ_FAKE_CURRENT 覆盖当前版本，方便验证「有新版本」的界面。
   if (process.env.DSHQ_FAKE_CURRENT) return process.env.DSHQ_FAKE_CURRENT
@@ -213,15 +254,48 @@ export async function applyUpdate(
   info: UpdateInfo,
   options: { profile?: string } = {},
 ): Promise<ApplyUpdateResult> {
-  if (!info.hasUpdate) return { ok: true, message: `已是最新版本 ${info.current}` }
+  if (!info.hasUpdate) {
+    setProgress({ running: false, stage: 'done', percent: 100, message: `已是最新版本 ${info.current}` })
+    return { ok: true, message: `已是最新版本 ${info.current}` }
+  }
+
+  const startedAt = new Date().toISOString()
+  setProgress({
+    running: true,
+    stage: 'prepare',
+    percent: 3,
+    message: '准备更新…',
+    startedAt,
+    finishedAt: undefined,
+    result: undefined,
+  })
+
+  const finish = (result: ApplyUpdateResult): ApplyUpdateResult => {
+    setProgress({
+      running: false,
+      stage: result.ok ? (result.restart ? 'restart' : 'done') : 'failed',
+      percent: result.ok ? 100 : progress.percent,
+      message: result.message,
+      finishedAt: new Date().toISOString(),
+      result,
+    })
+    return result
+  }
 
   const attempts: string[] = []
 
   // 1) 更新 DSH profile 里的插件包（面板用户的真实安装位置）。
   if (options.profile) {
+    setProgress({ stage: 'prepare', percent: 6, message: '定位 DSH 桌面端…' })
     const dsh = await findDesktopDsh()
     if (dsh) {
       const spec = `@dshq/dsh-plugin@${info.latest}`
+      setProgress({
+        stage: 'download',
+        percent: 10,
+        message: `正在安装 @dshq/dsh-plugin@${info.latest} 到 profile "${options.profile}"…`,
+      })
+      const stopTicker = ticker(88)
       const result = await execa(
         dsh,
         ['plugin', '--profile', options.profile, 'add', spec],
@@ -232,42 +306,53 @@ export async function applyUpdate(
           shell: process.platform === 'win32',
         },
       )
+      stopTicker()
       if (result.exitCode === 0) {
+        setProgress({ stage: 'verify', percent: 92, message: '校验安装结果…' })
         cache = undefined
-        return {
+        return finish({
           ok: true,
           message: `已更新到 ${info.latest}，正在重启控制台…`,
           restart: true,
-        }
+        })
       }
       attempts.push(`dsh plugin --profile ${options.profile} add ${spec}`)
+      setProgress({ stage: 'download', percent: 40, message: 'profile 安装失败，改用全局 npm…' })
     }
   }
 
   // 2) 全局 npm 安装（CLI 用户 / 没有桌面端时）。
+  setProgress({
+    stage: 'download',
+    percent: Math.max(progress.percent, 45),
+    message: `正在安装 @dshq/cli@${info.latest}…`,
+  })
+  const stopNpmTicker = ticker(92)
   const result = await runNpm(['install', '-g', `@dshq/cli@${info.latest}`], 600_000)
+  stopNpmTicker()
   if (result.exitCode === 0) {
+    setProgress({ stage: 'verify', percent: 95, message: '校验安装结果…' })
     cache = undefined
-    return {
+    return finish({
       ok: true,
       message: `已更新到 ${info.latest}，正在重启控制台…`,
       restart: true,
-    }
+    })
   }
   attempts.push(`npm i -g @dshq/cli@${info.latest}`)
 
   const detail = (result.stderr || result.stdout || '').slice(-400)
   const manual = attempts.join(' 或 ')
   if (info.installKind === 'local') {
-    return {
+    return finish({
       ok: false,
       message: `自动更新失败${detail ? `：${detail}` : ''}。当前控制台从仓库源码运行，请手动执行：${manual}`,
       command: manual,
-    }
+    })
   }
-  return {
+  return finish({
     ok: false,
     message: `更新失败${detail ? `：${detail}` : ''}。可手动执行：${manual}`,
     command: manual,
-  }
+  })
 }

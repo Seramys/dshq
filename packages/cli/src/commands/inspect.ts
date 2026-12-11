@@ -8,7 +8,7 @@ import { printError } from '../lib/output.js'
 import { ProfileRunner, type EngineRuntime } from '../lib/profile-runner.js'
 import { serveWeb } from '../lib/server.js'
 import { ComposeRunner } from '../lib/compose-runner.js'
-import { applyUpdate, checkForUpdate } from '../lib/updater.js'
+import { applyUpdate, checkForUpdate, getUpdateProgress } from '../lib/updater.js'
 
 export interface InspectCliOptions {
   report?: string
@@ -159,6 +159,7 @@ export async function inspectCommand(options: InspectCliOptions): Promise<void> 
         return out
       },
       checkUpdate: (force) => checkForUpdate({ force: force === true }),
+      updateProgress: () => getUpdateProgress(),
       applyUpdate: async () => {
         const info = await checkForUpdate({ force: true })
         const result = await applyUpdate(info, { profile })
