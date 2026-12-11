@@ -136,6 +136,18 @@ for (const dir of PACKAGES) {
   }
 }
 
+// 额外：npm 详情页读的是包里的 README.md，它由根 README 同步而来。
+// 没同步就用旧文案发版，用户看到的还是上一版的能力介绍。
+try {
+  execFileSync('node', [path.join(root, 'scripts', 'sync-plugin-readme.mjs'), '--check'], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+} catch {
+  problems.push('packages/dsh-plugin/README.md 与根 README 不同步：先运行 npm run readme:plugin')
+}
+
 // 额外：确认 dsh.bundle 指向的 patch 文件真的进了 tarball（防止 files 漏项）。
 {
   const dir = path.join(root, 'packages/dsh-plugin')

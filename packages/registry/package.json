@@ -1,6 +1,6 @@
 {
   "name": "@dshq/registry",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "module",
   "main": "./dist/server.js",
   "files": [
@@ -11,7 +11,7 @@
     "dev": "tsx src/server.ts"
   },
   "dependencies": {
-    "@dshq/core": "2.0.0"
+    "@dshq/core": "2.0.1"
   },
   "optionalDependencies": {
     "pg": "^8.13.1"
