@@ -13,6 +13,8 @@ export interface ApplyUpdateResult {
   ok: boolean
   message: string
   command?: string
+  /** 控制台正在重启，稍等片刻刷新即可。 */
+  restart?: boolean
 }
 
 /** 检查失败的原因，界面据此给出可操作的提示。 */

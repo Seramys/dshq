@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import http from 'node:http'
 import path from 'node:path'
@@ -38,19 +38,38 @@ function consoleReachable(timeout = 800): Promise<boolean> {
 }
 
 /**
- * 控制台是否具备当前版本的功能（`/api/update`）。
+ * 控制台是不是当前这份代码跑起来的。
  *
- * 只判断 4322 上有没有服务不够：用户升级 dshq 后，旧的控制台进程还活着，
- * 页面会拿到 SPA 回落而不是 JSON，表现为「检查更新失败」。这里探测新接口，
- * 缺了就把旧进程换掉。
+ * 只看 4322 上有没有服务不够：升级 dshq 之后旧控制台进程还活着，页面会拿到
+ * 旧版本号、旧接口，甚至 SPA 回落。所以既看 `/api/update` 是否存在，也比对
+ * 它报的 `current` 与插件自己的版本——版本对不上就是旧进程，换掉。
  */
 async function consoleUpToDate(timeout = 1500): Promise<boolean> {
+  const expected = cliVersion()
   return new Promise((resolve) => {
     const request = http.get(`${CONSOLE_URL}/api/update`, { timeout }, (response) => {
       const type = String(response.headers['content-type'] ?? '')
-      response.resume()
-      // 只有旧控制台才会回 SPA 回落（text/html）或 404，那才是真的需要重启。
-      resolve(response.statusCode === 200 && type.includes('application/json'))
+      if (response.statusCode !== 200 || !type.includes('application/json')) {
+        response.resume()
+        // 旧控制台没有这个接口（SPA 回落成 text/html 或 404）：确实要重启。
+        resolve(false)
+        return
+      }
+      let body = ''
+      response.setEncoding('utf8')
+      response.on('data', (chunk) => {
+        body += chunk
+        if (body.length > 8192) response.destroy()
+      })
+      response.on('end', () => {
+        try {
+          const current = String((JSON.parse(body) as { current?: unknown }).current ?? '')
+          resolve(!expected || current === expected)
+        } catch {
+          resolve(false)
+        }
+      })
+      response.on('error', () => resolve(false))
     })
     // 探测超时/连接抖动不是「旧控制台」的证据：控制台可能正在忙。
     // 重启会直接杀掉正在跑的扫描，宁可这轮不处理，30 秒后再看。
@@ -60,6 +79,25 @@ async function consoleUpToDate(timeout = 1500): Promise<boolean> {
       resolve(true)
     })
   })
+}
+
+/**
+ * 将要启动的那份 CLI 的版本。
+ *
+ * 控制台 `/api/update` 报的是它自己（@dshq/cli）的版本，所以这里也要读
+ * 同一个包的 package.json，而不是插件自己的版本——两者在同一个 monorepo
+ * 里通常一致，但仓库源码运行和 npm 安装混用时并不保证。
+ */
+function cliVersion(): string | undefined {
+  try {
+    const entry = resolveCli()
+    if (!entry) return undefined
+    const cliPkg = path.resolve(path.dirname(entry.args[0] ?? ''), '..', 'package.json')
+    const pkg = JSON.parse(readFileSync(cliPkg, 'utf8')) as { name?: string; version?: string }
+    return pkg.name === '@dshq/cli' ? pkg.version : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function runCommand(file: string, args: string[], timeout = 8000): Promise<{ stdout: string }> {

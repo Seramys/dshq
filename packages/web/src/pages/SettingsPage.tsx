@@ -434,6 +434,8 @@ export default function SettingsPage({
                 setUpdateMessage(result.message)
                 toast(result.message, result.ok ? 'success' : 'error')
                 if (result.ok) setUpdate({ ...update, hasUpdate: false, current: update.latest })
+                // 控制台会自己退出并由插件重新拉起，页面等新进程起来后自动刷新。
+                if (result.restart) setTimeout(() => window.location.reload(), 5000)
               }}
             >
               {updateState === 'updating' ? (

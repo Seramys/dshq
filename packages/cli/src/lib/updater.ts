@@ -1,7 +1,9 @@
 import { execa } from 'execa'
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { findDesktopDsh } from '@dshq/core'
 
 const require = createRequire(import.meta.url)
 
@@ -18,6 +20,14 @@ export interface UpdateInfo {
   installKind: 'npm' | 'local'
   /** 结果还没出来（npm view 在后台跑），调用方稍后再取一次。 */
   pending?: boolean
+}
+
+export interface ApplyUpdateResult {
+  ok: boolean
+  message: string
+  command?: string
+  /** 已替换运行中的代码：调用方应退出进程，让插件 supervisor 用新版本重新拉起。 */
+  restart?: boolean
 }
 
 export function currentVersion(): string {
@@ -48,10 +58,44 @@ export function isNewer(latest: string, current: string): boolean {
   return compareVersions(latest, current) > 0
 }
 
+/** 从 npm 的输出里取最后一个版本号；输出里混着警告也能用。 */
+export function parseVersionOutput(stdout: string): string | undefined {
+  const matches = stdout.match(/\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?/g)
+  return matches?.length ? matches[matches.length - 1] : undefined
+}
+
 /** 判断当前 CLI 是 npm 全局/本地安装，还是仓库源码里直接跑。 */
 export function installKind(): 'npm' | 'local' {
   const here = path.dirname(fileURLToPath(import.meta.url))
   return /node_modules[\\/]@dshq[\\/]cli/.test(here) ? 'npm' : 'local'
+}
+
+/**
+ * 怎么调用 npm。
+ *
+ * Windows 上直接 spawn `npm.cmd` 会 EINVAL，必须走 shell；但走 shell 时
+ * execa 拿不到真实退出码，npm 慢一点就变成「超时」，而且超时前已经打印的
+ * 版本号会被当成错误原因——面板上就会出现「检查失败：2.0.1」这种鬼话。
+ * 所以优先用 `node npm-cli.js`：不经 shell、退出码真实、也不依赖 PATH。
+ */
+function npmInvocation(): { command: string; prefixArgs: string[]; shell: boolean } {
+  const cli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  if (existsSync(cli)) return { command: process.execPath, prefixArgs: [cli], shell: false }
+  return {
+    command: process.platform === 'win32' ? 'npm.cmd' : 'npm',
+    prefixArgs: [],
+    shell: process.platform === 'win32',
+  }
+}
+
+function runNpm(args: string[], timeout: number) {
+  const invocation = npmInvocation()
+  return execa(invocation.command, [...invocation.prefixArgs, ...args], {
+    reject: false,
+    timeout,
+    windowsHide: true,
+    shell: invocation.shell,
+  })
 }
 
 let cache: { at: number; info: UpdateInfo } | undefined
@@ -72,23 +116,24 @@ function refresh(): Promise<UpdateInfo> {
       installKind: installKind(),
     }
 
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
     try {
-      const result = await execa(
-        npm,
+      // npm 冷启动 + 网络慢时可能 30 秒以上；给足时间，别再制造假超时。
+      const result = await runNpm(
         ['view', '@dshq/cli', 'version', '--registry=https://registry.npmjs.org/'],
-        { reject: false, timeout: 20_000, windowsHide: true, shell: process.platform === 'win32' },
+        60_000,
       )
-      if (result.exitCode !== 0) {
+      const latest = parseVersionOutput(result.stdout ?? '')
+      if (latest) {
+        // 超时或非零退出但已经打印了版本号时，版本号本身仍然可信。
+        info.latest = latest
+        info.hasUpdate = isNewer(latest, current)
+        if (result.timedOut) info.reason = 'npm 响应很慢，但已读到版本号'
+      } else if (result.timedOut) {
+        info.reason = 'npm view 超时（网络或镜像较慢）'
+      } else if (result.exitCode !== 0) {
         info.reason = (result.stderr || result.stdout || 'npm view 失败').slice(-300)
       } else {
-        const latest = result.stdout.trim()
-        if (/^\d+\.\d+\.\d+/.test(latest)) {
-          info.latest = latest
-          info.hasUpdate = isNewer(latest, current)
-        } else {
-          info.reason = `npm 返回了无法解析的版本：${latest.slice(0, 80)}`
-        }
+        info.reason = `npm 返回了无法解析的版本：${String(result.stdout).slice(0, 80)}`
       }
     } catch (error) {
       info.reason = error instanceof Error ? error.message : String(error)
@@ -160,41 +205,69 @@ export async function checkForUpdate(
 /**
  * 执行更新。
  *
- * - npm 安装：`npm i -g @dshq/cli@latest`（只在用户点击时执行）。
- * - 仓库源码：不自动改源码，返回安装命令让用户自己跑。
+ * 面板用户装的是 DSH profile 里的 `@dshq/dsh-plugin`，所以有 profile 时优先
+ * 更新它——这正是面板实际加载的那一份，和仓库源码、全局 CLI 都无关。
+ * 更新成功后调用方退出控制台，插件 supervisor 会用新代码重新拉起。
  */
-export async function applyUpdate(info: UpdateInfo): Promise<{
-  ok: boolean
-  message: string
-  command?: string
-}> {
+export async function applyUpdate(
+  info: UpdateInfo,
+  options: { profile?: string } = {},
+): Promise<ApplyUpdateResult> {
   if (!info.hasUpdate) return { ok: true, message: `已是最新版本 ${info.current}` }
 
+  const attempts: string[] = []
+
+  // 1) 更新 DSH profile 里的插件包（面板用户的真实安装位置）。
+  if (options.profile) {
+    const dsh = await findDesktopDsh()
+    if (dsh) {
+      const spec = `@dshq/dsh-plugin@${info.latest}`
+      const result = await execa(
+        dsh,
+        ['plugin', '--profile', options.profile, 'add', spec],
+        {
+          reject: false,
+          timeout: 600_000,
+          windowsHide: true,
+          shell: process.platform === 'win32',
+        },
+      )
+      if (result.exitCode === 0) {
+        cache = undefined
+        return {
+          ok: true,
+          message: `已更新到 ${info.latest}，正在重启控制台…`,
+          restart: true,
+        }
+      }
+      attempts.push(`dsh plugin --profile ${options.profile} add ${spec}`)
+    }
+  }
+
+  // 2) 全局 npm 安装（CLI 用户 / 没有桌面端时）。
+  const result = await runNpm(['install', '-g', `@dshq/cli@${info.latest}`], 600_000)
+  if (result.exitCode === 0) {
+    cache = undefined
+    return {
+      ok: true,
+      message: `已更新到 ${info.latest}，正在重启控制台…`,
+      restart: true,
+    }
+  }
+  attempts.push(`npm i -g @dshq/cli@${info.latest}`)
+
+  const detail = (result.stderr || result.stdout || '').slice(-400)
+  const manual = attempts.join(' 或 ')
   if (info.installKind === 'local') {
     return {
       ok: false,
-      message: `当前是仓库源码运行，不自动改源码。请手动更新：npm i -g @dshq/cli@${info.latest}`,
-      command: `npm i -g @dshq/cli@${info.latest}`,
+      message: `自动更新失败${detail ? `：${detail}` : ''}。当前控制台从仓库源码运行，请手动执行：${manual}`,
+      command: manual,
     }
   }
-
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-  const result = await execa(npm, ['install', '-g', `@dshq/cli@${info.latest}`], {
-    reject: false,
-    timeout: 300_000,
-    windowsHide: true,
-    shell: process.platform === 'win32',
-  })
-  if (result.exitCode !== 0) {
-    return {
-      ok: false,
-      message: `更新失败：${(result.stderr || result.stdout).slice(-500)}`,
-      command: `npm i -g @dshq/cli@${info.latest}`,
-    }
-  }
-  cache = undefined
   return {
-    ok: true,
-    message: `已更新到 ${info.latest}，重启 dshq 生效`,
+    ok: false,
+    message: `更新失败${detail ? `：${detail}` : ''}。可手动执行：${manual}`,
+    command: manual,
   }
 }

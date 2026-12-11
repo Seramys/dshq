@@ -159,7 +159,21 @@ export async function inspectCommand(options: InspectCliOptions): Promise<void> 
         return out
       },
       checkUpdate: (force) => checkForUpdate({ force: force === true }),
-      applyUpdate: async () => applyUpdate(await checkForUpdate({ force: true })),
+      applyUpdate: async () => {
+        const info = await checkForUpdate({ force: true })
+        const result = await applyUpdate(info, { profile })
+        // 新代码已经写进 profile；退出进程，插件的 supervisor 会用新版本重新拉起。
+        if (result.restart) {
+          setTimeout(() => {
+            void (async () => {
+              runner.stop()
+              await server.close()
+              process.exit(0)
+            })()
+          }, 1200)
+        }
+        return result
+      },
       compose: {
         submit: (request) => composeRunner.submit(request as never),
         list: () => composeRunner.listAsync(),
