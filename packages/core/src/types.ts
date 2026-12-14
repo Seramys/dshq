@@ -123,6 +123,11 @@ export interface EffectLedger {
    * 只有老探针没有 loading 快照时才会为 true；这种情况下加载耗时不参与评分。
    */
   loadTimeIncludesHostBoot?: boolean
+  /**
+   * 探针看到 `root` fiber 但按名字匹配不到目标：入口没有导出 `name`，
+   * Cordis 于是用 `root` 命名。这是可操作结论，单独报一条 finding。
+   */
+  missingNameExport?: boolean
   unloadTimeMs: number
   activated: string[]
   deactivated: string[]

@@ -949,6 +949,23 @@ export function buildRealLedger(
   // 没有 loading 快照时（老探针）退回旧口径，但标记出来，避免把宿主启动算成插件耗时。
   const loadTimeIncludesHostBoot = !loading && Boolean(active && probeLoad)
 
+  // 探针看到 `root` fiber 却匹配不到目标：入口没有导出 `name`，Cordis 用 root
+  // 命名。插件其实加载了，只是按名字找不到——必须单独说出来，否则作者会去查
+  // 依赖和入口路径，方向完全错。
+  const unmatched = [
+    ...new Set(
+      events
+        .filter((event) => event.type === 'plugin/unmatched' && event.data?.name)
+        .map((event) => String(event.data?.name)),
+    ),
+  ]
+  const missingNameExport = !active && unmatched.includes('root')
+  if (missingNameExport) {
+    errors.push(
+      '入口没有导出 name：Cordis 把 fiber 命名为 root，按名字观察的工具找不到它。在入口加 `export const name = "<插件名>"`。',
+    )
+  }
+
   return {
     records: [...records, ...lateRecords],
     loadOrder: [...effects, ...lateEffects],
@@ -956,6 +973,7 @@ export function buildRealLedger(
     duplicateRegistrations,
     loadTimeMs,
     ...(loadTimeIncludesHostBoot ? { loadTimeIncludesHostBoot: true } : {}),
+    ...(missingNameExport ? { missingNameExport: true } : {}),
     unloadTimeMs: processExit && killAt ? Math.max(0, processExit.t - killAt) : 0,
     activated: active ? [target] : [],
     deactivated: disposed ? [target] : [],
@@ -1969,17 +1987,38 @@ ${summarizePnpmOutput(result.stderr ?? '', result.stdout ?? '')}`,
             .map((event) => String(event.data?.name)),
         ),
       ]
+      // 探针另外记录了没匹配上的 fiber 名字。入口没导出 `name` 时 Cordis 会把
+      // fiber 命名为 `root`，插件其实加载了，只是按名字找不到它。
+      const unmatched = [
+        ...new Set(
+          events
+            .filter((event) => event.type === 'plugin/unmatched' && event.data?.name)
+            .map((event) => String(event.data?.name)),
+        ),
+      ]
       const waiting = [...matchesTargetNames(analysis)].join(' / ')
+      const missingName = unmatched.includes('root')
+      const unmatchedNote = unmatched.length
+        ? `；未匹配的 fiber：${unmatched.slice(0, 8).join('、')}`
+        : ''
+      const hint = missingName
+        ? '。入口很可能没有导出 `name`：Cordis 会把它命名为 root，按名字观察的工具就找不到它。在入口加 `export const name = "…"`。'
+        : unmatched.length
+          ? '。入口导出的 name 与包名不一致时，按包名观察不到它；核对 `export const name`。'
+          : ''
       const detail = seen.length
         ? `等待 fiber「${waiting}」，探针实际看到：${seen.slice(0, 8).join('、')}${
             seen.length > 8 ? ` 等 ${seen.length} 个` : ''
-          }`
-        : `等待 fiber「${waiting}」，探针没有记录到任何插件快照（插件可能没被加载）`
+          }${unmatchedNote}`
+        : `等待 fiber「${waiting}」，探针没有记录到任何插件快照（插件可能没被加载）${unmatchedNote}`
       ledger.errors.push(
-        `target plugin did not reach active within ${timeoutMs}ms（${detail}）${
+        `target plugin did not reach active within ${timeoutMs}ms（${detail}）${hint}${
           stderr.trim() ? `: ${stderrExcerpt(stderr)}` : ''
         }`,
       )
+      // buildRealLedger 已经能从 plugin/unmatched 得出这个结论；这里兜底，
+      // 防止有人只传部分事件构造 ledger。
+      if (missingName) ledger.missingNameExport = true
     }
 
     const scenarioErrors = scenarioEvent?.data?.errors ?? []

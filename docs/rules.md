@@ -28,6 +28,7 @@
 | `security/env-access` | warn | 读取环境变量（静态推断） |
 | `security/observed-spawn` | warn | mock 运行时观测到启动外部进程 |
 | `security/observed-network` | warn | mock 运行时观测到网络访问 |
+| `lifecycle/missing-name-export` | warn | 入口没有导出 `name`：Cordis 把 fiber 命名为 `root`，按名字观察它的工具（含 dshq、依赖图、HMR）都找不到它 |
 | `manifest/dsh-field` | warn | 缺少 dsh 元数据 |
 | `manifest/entry` | error | 缺少入口 |
 

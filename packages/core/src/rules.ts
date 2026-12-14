@@ -463,6 +463,28 @@ export const RULES: RuleDefinition[] = [
     },
   },
   {
+    id: 'lifecycle/missing-name-export',
+    dimension: 'correctness',
+    evaluate: ({ analysis, ledger }) => {
+      // 静态扫描能直接看出入口有没有导出 name；运行时探针看不到 root fiber
+      // （它在探针订阅之前就建好了），所以静态是主信号，运行时结果作补充。
+      const missing = analysis.entry && !analysis.pluginName
+      if (!missing && !ledger.missingNameExport) return []
+      return [
+        finding(
+          'lifecycle/missing-name-export',
+          'warn',
+          '入口没有导出 name：Cordis 会把 fiber 命名为 root，按名字观察它的工具（包括 dshq、依赖图、热重载）都找不到它',
+          {
+            target: analysis.entry ? 'entry' : 'runtime',
+            evidence: analysis.entry,
+            fix: '在插件入口加 `export const name = "<插件名>"`，与 apply / inject 并列。',
+          },
+        ),
+      ]
+    },
+  },
+  {
     id: 'manifest/dsh-field',
     dimension: 'correctness',
     evaluate: ({ analysis }) =>

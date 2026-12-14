@@ -67,6 +67,8 @@ export function apply(ctx) {
   let scenarioAttempted = false
   let explicitRan = false
   const fibers = new Set()
+  /** 没匹配上目标的 fiber 名字（例如入口没导出 name 时 Cordis 叫它 root）。 */
+  const seenNames = []
 
   let scenarioEvents = []
   try {
@@ -440,25 +442,33 @@ export function apply(ctx) {
   const remember = (fiber) => {
     const value = snapshot(fiber)
     fibers.add(fiber)
-    if (matchesTarget(value.name)) {
-      last = value
-      lastFiber = fiber
-      write('plugin/snapshot', value)
-      maybeHmr(fiber, value)
-      if (
-        hmrPending &&
-        value.state === 'active' &&
-        Date.now() >= hmrPending.startedAt + 200
-      ) {
-        finishFileHmr(true, { state: 'active' })
+    // 名字匹配不上的 fiber 也记一笔：插件可能加载了，只是入口没导出 `name`，
+    // Cordis 于是把 fiber 叫成 `root`。只记录名字匹配的那些，会让这种情况
+    // 变成「探针什么都没看到」，作者根本无从排查。
+    if (!matchesTarget(value.name)) {
+      if (!seenNames.includes(value.name) && seenNames.length < 40) {
+        seenNames.push(value.name)
+        write('plugin/unmatched', { name: value.name, state: value.state })
       }
-      // 没有启用 HMR 时，active 后直接跑真实事件冒烟。
-      if (process.env.DSHQ_HMR !== '1' && value.state === 'active' && !scenarioAttempted) {
-        setTimeout(() => void runScenarioEvents(fiber), 600)
-      }
-      if (value.state === 'active' && !explicitRan) {
-        setTimeout(() => void runExplicitScenarios(), 900)
-      }
+      return
+    }
+    last = value
+    lastFiber = fiber
+    write('plugin/snapshot', value)
+    maybeHmr(fiber, value)
+    if (
+      hmrPending &&
+      value.state === 'active' &&
+      Date.now() >= hmrPending.startedAt + 200
+    ) {
+      finishFileHmr(true, { state: 'active' })
+    }
+    // 没有启用 HMR 时，active 后直接跑真实事件冒烟。
+    if (process.env.DSHQ_HMR !== '1' && value.state === 'active' && !scenarioAttempted) {
+      setTimeout(() => void runScenarioEvents(fiber), 600)
+    }
+    if (value.state === 'active' && !explicitRan) {
+      setTimeout(() => void runExplicitScenarios(), 900)
     }
   }
 

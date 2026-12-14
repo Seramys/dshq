@@ -378,7 +378,7 @@ node packages/cli/dist/index.js check --profile desktop --real --allow-untested
 - **warning**：无 error、70 ≤ score < 90
 - **broken**：有 error，或 score < 70
 
-15 条规则、评分公式、证据强度、`inferred` 的严格模式见 **[docs/rules.md](https://github.com/Seramys/dshq/blob/main/docs/rules.md)**。
+完整规则清单、评分公式、证据强度、`inferred` 的严格模式见 **[docs/rules.md](https://github.com/Seramys/dshq/blob/main/docs/rules.md)**。
 
 ---
 
