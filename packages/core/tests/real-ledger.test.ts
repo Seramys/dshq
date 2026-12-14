@@ -133,22 +133,28 @@ describe('buildRealLedger', () => {
     expect(ledger.loadTimeIncludesHostBoot).toBe(true)
   })
 
-  it('explains an unmatched root fiber as a missing name export', () => {
-    // 入口没导出 name 时 Cordis 把 fiber 命名为 root，插件其实加载了。
-    // 只写「没有记录到任何插件快照」会让作者去查依赖，方向完全错。
+  it('records the entry name on a snapshot matched through the loader entry', () => {
+    // 探针靠 loader entry 的包名识别到目标（入口没导出可用 name）时，
+    // 会把 snapshot 的 name 写成 entry 名，并保留 fiber 原名。
     const events: DshEvent[] = [
       { type: 'probe/load', t: 1000, data: { target: 'demo' } },
-      { type: 'plugin/unmatched', t: 1200, data: { name: 'root', state: 'active' } },
+      {
+        type: 'plugin/snapshot',
+        t: 1200,
+        data: {
+          name: 'demo',
+          fiberName: 'Include',
+          matchedBy: 'entry',
+          entryName: 'demo',
+          state: 'active',
+          effects: [],
+        },
+      },
     ]
     const ledger = buildRealLedger(events, 'demo', 1300)
-    expect(ledger.missingNameExport).toBe(true)
-    expect(ledger.errors.join('\n')).toContain('root')
-    expect(ledger.errors.join('\n')).toContain('export const name')
-  })
-
-  it('does not flag a missing name when the target matched', () => {
-    const ledger = buildRealLedger(base, 'demo', 1800)
-    expect(ledger.missingNameExport).toBeUndefined()
+    expect(ledger.activated).toEqual(['demo'])
+    // 这份事件里没有 dispose 快照，只应留下那一条提示；不该出现「没加载」。
+    expect(ledger.errors.join('\n')).not.toContain('did not reach active')
   })
 
   it('reports a failed activation', () => {

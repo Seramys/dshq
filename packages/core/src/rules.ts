@@ -465,16 +465,19 @@ export const RULES: RuleDefinition[] = [
   {
     id: 'lifecycle/missing-name-export',
     dimension: 'correctness',
-    evaluate: ({ analysis, ledger }) => {
-      // 静态扫描能直接看出入口有没有导出 name；运行时探针看不到 root fiber
-      // （它在探针订阅之前就建好了），所以静态是主信号，运行时结果作补充。
-      const missing = analysis.entry && !analysis.pluginName
-      if (!missing && !ledger.missingNameExport) return []
+    evaluate: ({ analysis }) => {
+      // 只对 DSH 插件生效。普通 npm 包（zod、@dshq/core 这类）没有 dsh 字段，
+      // 也不该导出 name——它们根本不会被 Cordis 加载成 fiber。
+      if (!analysis.manifest.dsh) return []
+      // 静态扫描入口导出是唯一可靠的信号：Cordis 用插件导出的 name 给 fiber
+      // 命名，缺了就用祖先 fiber 的名字（实测 glassbox 0.2.2 是 `Include`，
+      // 不一定是 `root`），所以运行时也猜不出这个结论。
+      if (!analysis.entry || analysis.pluginName) return []
       return [
         finding(
           'lifecycle/missing-name-export',
           'warn',
-          '入口没有导出 name：Cordis 会把 fiber 命名为 root，按名字观察它的工具（包括 dshq、依赖图、热重载）都找不到它',
+          '入口没有导出 name：Cordis 会用祖先 fiber 的名字（常是 root 或宿主内部名）命名它，依赖 fiber 名的工具（依赖图、HMR 状态保留）看不到这个插件',
           {
             target: analysis.entry ? 'entry' : 'runtime',
             evidence: analysis.entry,

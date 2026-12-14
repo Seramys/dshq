@@ -93,4 +93,11 @@ describe('scanPluginName keeps the unminified shape', () => {
   it('reads `var name` re-exported as itself', async () => {
     expect(await scan('var name="b";export{name as name};\n')).toBe('b')
   })
+
+  it('ignores a template literal (generator source, not a real name)', async () => {
+    // `dshq init` 生成的骨架里就有 `export const name = '${name}'`；
+    // 把它当成插件名会让按名字匹配全部错位。
+    expect(await scan('export const name = `${name}`\nexport function apply(){}\n')).toBeUndefined()
+    expect(await scan('var name = `${name}`;\nexport{name};\n')).toBeUndefined()
+  })
 })

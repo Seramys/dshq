@@ -80,8 +80,10 @@ function isClientHalf(rel: string): boolean {
  * plus a trailing `export { …, name }`, so both shapes are accepted.
  */
 function scanPluginName(content: string): string | undefined {
-  const direct = content.match(/export\s+(?:const|let|var)\s+name\s*=\s*['"`]([^'"`]+)['"`]/)
-  if (direct?.[1]) return direct[1]
+  // 只认普通字符串字面量。模板字符串里的 `${name}` 是生成器源码（例如
+  // `dshq init` 生成的骨架），把它当成真的插件名会让后续按名字匹配全部错位。
+  const direct = content.match(/export\s+(?:const|let|var)\s+name\s*=\s*(['"])([^'"]+)\1/)
+  if (direct?.[2] && !direct[2].includes('${')) return direct[2]
 
   // A bundled entry re-exports it in a block. Two shapes occur:
   //   `export { name }`                        (unminified)
@@ -113,12 +115,13 @@ function scanPluginName(content: string): string | undefined {
   if (!localName) return undefined
 
   // The local binding holds the literal: `var name = "x"` or, after
-  // minification, `Tt="x"` / `Tt = "x"`.
+  // minification, `Tt="x"` / `Tt = "x"`. 同样排除模板字符串。
   const escaped = localName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const assigned = content.match(
-    new RegExp(`(?:^|[\\s;{,])${escaped}\\s*=\\s*['"\`]([^'"\`]+)['"\`]`),
+    new RegExp(`(?:^|[\\s;{,])${escaped}\\s*=\\s*(['"])([^'"]+)\\1`),
   )
-  return assigned?.[1]
+  const value = assigned?.[2]
+  return value && !value.includes('${') ? value : undefined
 }
 
 function scanInject(content: string): string[] {

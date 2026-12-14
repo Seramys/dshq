@@ -439,18 +439,51 @@ export function apply(ctx) {
     }, 500)
   }
 
+  /**
+   * loader entry 声明的包名（`options.name`），比 fiber 名可靠得多。
+   *
+   * Cordis 用插件导出的 `name` 给 fiber 命名；插件没导出时 fiber 叫 `root`
+   * （`get name()` 沿祖先链回退）。但 loader entry 自己带着 `options.name`，
+   * 也就是 package.json 的包名——这是安装事实，不依赖插件怎么写入口。
+   * 按它识别，缺 `name` 导出的插件也能被正常观测到。
+   */
+  const entryName = (fiber) => {
+    try {
+      const entry = fiber?.ctx?.fiber?.entry ?? fiber?.entry
+      const name = entry?.options?.name
+      return typeof name === 'string' ? name : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   const remember = (fiber) => {
     const value = snapshot(fiber)
     fibers.add(fiber)
-    // 名字匹配不上的 fiber 也记一笔：插件可能加载了，只是入口没导出 `name`，
-    // Cordis 于是把 fiber 叫成 `root`。只记录名字匹配的那些，会让这种情况
-    // 变成「探针什么都没看到」，作者根本无从排查。
-    if (!matchesTarget(value.name)) {
+    const declared = entryName(fiber)
+    // 先看 loader entry 的包名（可靠），再退回 fiber 名（插件导出的 name）。
+    if (!(declared && matchesTarget(declared)) && !matchesTarget(value.name)) {
+      // 名字匹配不上的 fiber 也记一笔：插件可能加载了，只是入口没导出 `name`，
+      // Cordis 于是把 fiber 叫成 `root`。只记录名字匹配的那些，会让这种情况
+      // 变成「探针什么都没看到」，作者根本无从排查。
       if (!seenNames.includes(value.name) && seenNames.length < 40) {
         seenNames.push(value.name)
-        write('plugin/unmatched', { name: value.name, state: value.state })
+        write('plugin/unmatched', { name: value.name, state: value.state, entry: declared })
       }
       return
+    }
+    // 记录这个 fiber 是靠 entry 名匹配上的：说明入口没有（或没有正确的）name 导出。
+    //
+    // 关键：把 snapshot 的 name 写成 entry 包名，并保留 fiber 名。Cordis 会用
+    // 祖先 fiber 的名字（glassbox 实测是 `Include`）而不是 `root`，任何按 fiber
+    // 名匹配的消费方都会漏掉这个插件。写 entry 名之后，adapter 侧所有按名字
+    // 匹配的逻辑都不用改，插件也能被正常判定为 active。
+    if (declared && matchesTarget(declared) && !matchesTarget(value.name)) {
+      write('plugin/name-mismatch', { entry: declared, fiber: value.name })
+      value.fiberName = value.name
+      value.name = declared
+      value.matchedBy = 'entry'
+      value.entryName = declared
     }
     last = value
     lastFiber = fiber

@@ -71,4 +71,19 @@ describe('lifecycle/missing-name-export', () => {
     })
     expect(findings.some((item) => item.ruleId === 'lifecycle/missing-name-export')).toBe(false)
   })
+
+  it('never flags a plain npm package without dsh metadata', () => {
+    // zod / @dshq/core 这类包没有 dsh 字段，也不会被 Cordis 加载成 fiber。
+    // 对它们报「缺 name 导出」是纯噪音。
+    const findings = runRules({
+      analysis: analysis({
+        manifest: { name: 'zod', path: '/tmp/zod' } as PluginAnalysis['manifest'],
+        pluginName: undefined,
+      }),
+      ledger: emptyLedger,
+      scenarios: [],
+      options: {},
+    })
+    expect(findings.some((item) => item.ruleId === 'lifecycle/missing-name-export')).toBe(false)
+  })
 })
