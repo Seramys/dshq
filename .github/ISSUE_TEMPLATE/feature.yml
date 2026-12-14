@@ -1,0 +1,25 @@
+name: 功能建议
+description: 想要的新能力或改进想法
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        说说你想解决的问题，而不是直接给方案——这样更容易找到合适的做法。
+  - type: textarea
+    id: details
+    attributes:
+      label: 建议内容
+      description: 想解决什么问题？现在是怎么绕过的？期望它怎么工作？控制台「反馈」页已经把诊断信息预填在这里，可以直接修改。
+      placeholder: |
+        想解决的问题：
+        现在的做法：
+        期望的行为：
+    validations:
+      required: true
+  - type: checkboxes
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 内容里没有 token、密钥或私有地址
+          required: true

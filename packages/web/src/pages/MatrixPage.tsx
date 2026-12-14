@@ -100,6 +100,8 @@ export default function MatrixPage({
               · 正在测 {engineStatus.matrixProgress.plugin} @ DSH{' '}
               {engineStatus.matrixProgress.dshVersion}（
               {engineStatus.matrixProgress.index + 1}/{engineStatus.matrixProgress.total}）
+              {engineStatus.matrixProgress.stage === 'install-runtime' &&
+                ' · 正在下载 DSH 运行时（首次约 790MB，需几分钟）'}
             </span>
           )}
           {scanning && !engineStatus?.matrixProgress && (
@@ -214,6 +216,12 @@ export default function MatrixPage({
               正在真实体检
               {engineStatus?.current ? `：${engineStatus.current}` : '…'}
               {engineStatus?.queued ? ` · 队列 ${engineStatus.queued}` : ''}
+              {engineStatus?.matrixProgress?.stage === 'install-runtime' && (
+                <span className="ml-1 text-[var(--warn-fg)]">
+                  · 正在下载 DSH {engineStatus.matrixProgress.dshVersion} 运行时（约 790MB，
+                  首次需数分钟；之后会缓存复用）
+                </span>
+              )}
             </span>
           ) : engineStatus?.lastError ? (
             <span className="text-[var(--bad-fg)]">最近错误：{engineStatus.lastError}</span>

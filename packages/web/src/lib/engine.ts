@@ -21,7 +21,15 @@ export interface EngineStatus {
   matrixVersions: string[]
   availableVersions: string[]
   history: HistoryEntry[]
-  matrixProgress: { plugin: string; dshVersion: string; index: number; total: number } | null
+  matrixProgress: {
+    plugin: string
+    dshVersion: string
+    index: number
+    total: number
+    /** 当前这一步；首次安装 DSH 运行时（约 790MB）最慢。 */
+    stage?: 'prepare' | 'install-runtime' | 'boot' | 'probe' | 'done'
+    detail?: string
+  } | null
   smartVersions: string[]
   smartVersionsReason: string
   scenarios: ScenarioOption[]

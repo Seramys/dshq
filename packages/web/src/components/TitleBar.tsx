@@ -5,6 +5,7 @@ import {
   Globe2,
   Grid3X3,
   LayoutDashboard,
+  MessageSquare,
   PackageCheck,
   PanelLeft,
   PanelTop,
@@ -25,6 +26,7 @@ export const NAV_ITEMS: Array<{ key: ViewKind; label: string; icon: typeof Layou
   { key: 'registry', label: '注册表', icon: Globe2 },
   { key: 'enterprise', label: '企业策略', icon: ShieldCheck },
   { key: 'settings', label: '设置', icon: Settings2 },
+  { key: 'feedback', label: '反馈', icon: MessageSquare },
 ]
 
 export default function TitleBar({

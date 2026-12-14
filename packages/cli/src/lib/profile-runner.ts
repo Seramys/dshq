@@ -44,7 +44,15 @@ export interface EngineStatus {
   /** 最近 500 条真实体检历史。 */
   history: HistoryEntry[]
   /** 正在测的矩阵版本（真实进度，null 表示没在跑矩阵）。 */
-  matrixProgress: { plugin: string; dshVersion: string; index: number; total: number } | null
+  matrixProgress: {
+    plugin: string
+    dshVersion: string
+    index: number
+    total: number
+    /** 当前这一步：首次安装 DSH 运行时最慢，界面要单独显示。 */
+    stage?: 'prepare' | 'install-runtime' | 'boot' | 'probe' | 'done'
+    detail?: string
+  } | null
   /** 智能选版建议：当前版本 + 最新稳定版 + 最近预发布版。 */
   smartVersions: string[]
   smartVersionsReason: string

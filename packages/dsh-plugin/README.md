@@ -347,6 +347,7 @@ node packages/cli/dist/index.js check --profile desktop --real --allow-untested
 | 控制台组合页 | 冲突图 + 一键按建议保留 |
 | DSH 面板 | 「组合」页签 + `dshq_compose` 工具（交给控制台队列执行） |
 | `node scripts/smoke-compose.mjs` | 组合测试端到端自检（8 项，无需 Docker） |
+| `node scripts/real-corpus.mjs` | 真实插件语料库回归（真跑 DSH；每周 CI 定时跑） |
 | 控制台右上角 / 设置-关于 | 有新版本时出现「更新」；设置里可手动检查并下载 |
 | GitHub Action `mode: compose` | PR 里跑组合矩阵、评论、基线回归与徽章发布 |
 | `dshq profile --report <json>` | 聚合 trace 的耗时、token、成本 |

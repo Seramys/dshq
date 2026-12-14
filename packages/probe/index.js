@@ -513,6 +513,50 @@ export function apply(ctx) {
   })
   ctx.on('internal/plugin', remember)
   ctx.on('internal/status', remember)
+
+  // 没有 inject 的插件可能在探针注册监听之前就加载完成——Cordis 并行加载 entry，
+  // 谁先跑完不确定。错过 `internal/plugin` 就永远看不到它，最后 60 秒超时误判
+  // broken（真实案例：无 inject 的插件在真实模式里全被判「没加载」）。
+  // 所以先补一遍已经存在的目标 fiber，稍后再补一遍，覆盖探针加载期间的竞争。
+  const adoptExisting = () => {
+    try {
+      const loader = ctx.get?.('loader')
+      for (const entry of loader?.entries?.() ?? []) {
+        const fiber = entry?.fiber
+        if (!fiber || fibers.has(fiber)) continue
+        if (!matchesTarget(entry?.options?.name) && !matchesTarget(fiber.name)) continue
+        remember(fiber)
+      }
+    } catch {
+      // loader 不可用时不影响主流程
+    }
+  }
+  adoptExisting()
+  const adoptTimer = setTimeout(adoptExisting, 1000)
+  adoptTimer.unref?.()
+  // 目标一直没 active 时，最想知道的是 loader 里到底有没有这一行。
+  // 2 秒后记一次目标 entry 的状态，超时信息据此区分「没装进来」和「装进来了没跑」。
+  const entrySnapshot = setTimeout(() => {
+    try {
+      const loader = ctx.get?.('loader')
+      const entries = loader?.entries?.() ?? []
+      const rows = []
+      for (const entry of entries) {
+        const name = entry?.options?.name
+        if (!matchesTarget(name)) continue
+        rows.push({
+          id: entry.id,
+          name,
+          disabled: Boolean(entry.disabled),
+          fiberState: entry.fiber?.state,
+        })
+      }
+      write('probe/entries', { entries: rows })
+    } catch {
+      // loader 不可用时不影响主流程
+    }
+  }, 2000)
+  entrySnapshot.unref?.()
   // DSH 的 HMR 在模块替换完成后会广播 hmr/reload；这是文件级 HMR 的直接证据。
   try {
     ctx.on('hmr/reload', () => {

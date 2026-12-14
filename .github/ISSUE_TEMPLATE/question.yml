@@ -1,0 +1,25 @@
+name: 问题咨询
+description: 使用方式、配置或结果解读上的疑问
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提问前可以先看看 [文档](https://github.com/Seramys/dshq/tree/main/docs) 和 [FAQ](https://github.com/Seramys/dshq/blob/main/docs/faq.md)。
+  - type: textarea
+    id: details
+    attributes:
+      label: 你的问题
+      description: 想了解什么？已经试过哪些做法？控制台「反馈」页已经把诊断信息预填在这里，可以直接修改。
+      placeholder: |
+        我的问题：
+        已经试过：
+        相关信息：
+    validations:
+      required: true
+  - type: checkboxes
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 内容里没有 token、密钥或私有地址
+          required: true

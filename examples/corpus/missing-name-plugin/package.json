@@ -1,0 +1,10 @@
+{
+  "name": "dshq-corpus-missing-name",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "description": "Regression fixture: the entry has no `export const name`, like dsh-glassbox@0.2.2.",
+  "dsh": {
+    "description": "Corpus fixture: Cordis names this fiber after an ancestor; dshq must find it via the loader entry."
+  }
+}

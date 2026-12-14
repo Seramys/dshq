@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "description": "真实插件误判的最小复现。每次有真实插件暴露 dshq 的 bug，就把它的最小复现加进来；修复必须同时补 fixture，否则不算修完。",
+  "fixtures": [
+    {
+      "id": "baseline",
+      "dir": "examples/real-plugin",
+      "why": "基线：正常插件必须 0 error，加载耗时只算插件自己（不含宿主启动）",
+      "expect": {
+        "noObservedErrors": true,
+        "forbidRules": ["runtime/dsh", "runtime/load", "perf/load-time-budget"],
+        "maxLoadTimeMs": 1000
+      }
+    },
+    {
+      "id": "missing-name",
+      "dir": "examples/corpus/missing-name-plugin",
+      "why": "glassbox@0.2.2：入口没有 export const name，Cordis 用祖先 fiber 名命名，dshq 需按 loader entry 包名识别；同时没有 inject，探针必须补扫已存在的 fiber",
+      "expect": {
+        "noObservedErrors": true,
+        "forbidRules": ["runtime/dsh", "runtime/load"],
+        "requireRules": ["lifecycle/missing-name-export"],
+        "minEffects": 1,
+        "maxLoadTimeMs": 1000
+      }
+    },
+    {
+      "id": "session-event",
+      "dir": "examples/corpus/session-event-plugin",
+      "why": "costacean：订阅双参数 session/event，探针不能发畸形 payload 把正常插件记成失败",
+      "expect": {
+        "noObservedErrors": true,
+        "forbidRules": ["runtime/dsh", "runtime/load"],
+        "scenarioMustPass": true,
+        "scenarioSkippedEvent": "session/event"
+      }
+    }
+  ]
+}

@@ -1289,7 +1289,17 @@ export async function runRealDsh(
           path.join(os.homedir(), '.dshq', 'dsh-cache'),
         'sandbox-linux',
       ),
-      log: () => {},
+      // 首次要下载约 790MB，界面必须能看见这一步，否则看起来像卡死。
+      log: (message) => {
+        if (!/installing/i.test(message)) return
+        options.onMatrixVersion?.({
+          dshVersion: command.version,
+          index: 0,
+          total: 1,
+          stage: 'install-runtime',
+          detail: `正在下载 DSH ${command.version} 运行时（约 790MB，首次较慢）`,
+        })
+      },
     })
     sandboxDshBin = runtime.binPath
     sandboxRuntimeNode = runtime.nodeVersion
@@ -1985,8 +1995,9 @@ ${summarizePnpmOutput(result.stderr ?? '', result.stdout ?? '')}`,
             .map((event) => String(event.data?.name)),
         ),
       ]
-      // 探针另外记录了没匹配上的 fiber 名字。入口没导出 `name` 时 Cordis 会把
-      // fiber 命名为 `root`，插件其实加载了，只是按名字找不到它。
+      // 探针另外记录了没匹配上的 fiber 名字：入口没导出可用 name 时 Cordis 会
+      // 用祖先 fiber 的名字（不一定是 root，实测可能是 Include），插件其实加载了，
+      // 只是按 fiber 名找不到它。
       const unmatched = [
         ...new Set(
           events

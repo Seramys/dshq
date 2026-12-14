@@ -851,12 +851,18 @@ export async function ensureSandboxDsh(options: {
       ['run', '--rm', '-v', `${certsVolume}:/certs:rw`, '--entrypoint', 'sh', runtime.image, '-c', certScript],
       60_000,
     )
-    // 复用前必须确认卷里那份 DSH 就是请求的版本。只看 bin.js 存不存在不够：
-    // 卷名可以被 DSHQ_SANDBOX_VOLUME 覆盖，或者用户手动用过同一个卷，
-    // 复用错版本会让「测的是 0.2.3、跑的是 0.2.2」这种假结论蒙混过去。
+    // 复用前必须确认卷里那份 DSH 就是请求的版本，而且能真的跑起来。
+    //
+    // 只看 bin.js 存在 + package.json 版本号不够：安装被超时杀掉时会留下半装的
+    // 依赖树——顶层包在、嵌套依赖是空目录（实测 0.3.0-rc.1 的
+    // npm-run-path/node_modules/path-key 为空，`dsh --version` 能跑，但
+    // `dsh plugin add` 一 import 就 ERR_MODULE_NOT_FOUND）。这种卷必须重装。
     const checkScript = [
       `test -f ${bin}`,
       `node -e "const v=require('${inner}/node_modules/@deepseek-ai/dsh/package.json').version;process.exit(v==='${version}'?0:1)"`,
+      // 真正跑一次入口：能加载完整依赖树才算装好。
+      `node ${bin} --version > /dev/null`,
+      `test -s ${inner}/package-lock.json`,
     ].join(' && ')
     const probeNodeVersion = async () => {
       const probe = await docker(['run', '--rm', '--entrypoint', 'node', runtime.image, '-v'], 30_000)
@@ -876,13 +882,20 @@ export async function ensureSandboxDsh(options: {
     // 网络抖动时重试一次；npm 自己的 fetch 也放宽重试，避免一次超时就判死。
     const npmInstall =
       'npm install --omit=dev --no-audit --no-fund --foreground-scripts --fetch-retries=5 --fetch-timeout=120000'
+    // 先清掉上一次可能留下的半装树。安装被超时杀掉时 node_modules 会停在中间态
+    // （顶层包在、嵌套依赖空），而 checkScript 以前只验版本号，于是下次直接复用
+    // 这个坏卷，报 ERR_MODULE_NOT_FOUND——看起来像 DSH 自己坏了。
+    // 这里清 node_modules 与 lockfile 后重装，保证卷要么完整、要么被重建。
     const installScript = [
       `cd ${inner}`,
+      `rm -rf node_modules package-lock.json`,
       `printf '%s' '{"name":"dshq-sandbox-runtime","private":true,"dependencies":{"@deepseek-ai/dsh":"${version}","pnpm":"9"}}' > package.json`,
       `printf '%s\\n' 'ignore-workspace-root-check=true' 'manage-package-manager-versions=false' > ${inner}/.npmrc`,
       // DSH 依赖原生模块（node-addon-require-builtin），必须在 Linux 里跑安装脚本
       // 才能把平台预编译包链到 build/napi；跳过脚本会让它缺失。
       `(${npmInstall} || (echo 'dshq: npm install failed, retrying once...' && sleep 2 && ${npmInstall}))`,
+      // 装完立刻自检一次入口；失败就当作安装失败，不留坏卷给下次复用。
+      `node ${bin} --version > /dev/null`,
     ].join(' && ')
     const install = await docker(
       [
@@ -901,8 +914,13 @@ export async function ensureSandboxDsh(options: {
       timeoutMs,
     )
     if (install.exitCode !== 0) {
+      // 半装的卷不能用：直接删掉，下次重装而不是复用坏数据。
+      await docker(['volume', 'rm', '-f', volume], 60_000)
+      const timedOut = install.timedOut === true
       throw new Error(
-        `sandbox: 无法在 ${runtime.backend} 内安装 ${pkg} + pnpm（需要网络）：${(install.stderr ?? '').slice(-600)}`,
+        timedOut
+          ? `sandbox: 在 ${runtime.backend} 内安装 ${pkg} 超时（${Math.round(timeoutMs / 1000)}s）。首次安装约 790MB，网络慢时需要更久；卷已清理，重跑会重新安装。`
+          : `sandbox: 无法在 ${runtime.backend} 内安装 ${pkg} + pnpm（需要网络）：${(install.stderr ?? '').slice(-600)}`,
       )
     }
     const nodeVersion = await probeNodeVersion()

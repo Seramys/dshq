@@ -454,7 +454,17 @@ export interface DoctorOptions {
   /** 真实 DSH 模式下是否在 active 后做一次 fiber.restart() 热重载冒烟（默认开启）。 */
   hmr?: boolean
   /** 版本矩阵每开始测一个版本时回调，用于 UI 显示真实进度；返回 false 可取消剩余版本。 */
-  onMatrixVersion?: (info: { dshVersion: string; index: number; total: number }) => boolean | void
+  onMatrixVersion?: (info: {
+    dshVersion: string
+    index: number
+    total: number
+    /**
+     * 这一格现在在做什么。矩阵里最久的一步是首次安装 DSH 运行时（约 790MB），
+     * 以前界面只显示「矩阵运行中」，用户会以为卡死。
+     */
+    stage?: 'prepare' | 'install-runtime' | 'boot' | 'probe' | 'done'
+    detail?: string
+  }) => boolean | void
   /** 命令行临时豁免，形如 `rule:target`；与 dshq.config.json 的 accept 同一套匹配。 */
   accept?: string[]
   /** 真实模式实际使用的隔离后端；未使用真实模式时为空。 */

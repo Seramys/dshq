@@ -6,6 +6,7 @@ export type ViewKind =
   | 'registry'
   | 'enterprise'
   | 'settings'
+  | 'feedback'
 
 export interface View {
   kind: ViewKind
@@ -20,5 +21,6 @@ export function breadcrumb(view: View, pluginName?: string): string {
   if (view.kind === 'registry') return '治理 / 注册表'
   if (view.kind === 'enterprise') return '治理 / 企业策略'
   if (view.kind === 'settings') return '治理 / 设置'
+  if (view.kind === 'feedback') return '支持 / 反馈'
   return pluginName ? `观测 / 插件 / ${pluginName}` : '观测 / 插件'
 }

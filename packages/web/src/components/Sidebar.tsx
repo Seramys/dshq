@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 const GROUPS: Array<{ label: string; keys: ViewKind[] }> = [
   { label: '观测', keys: ['overview', 'plugins', 'matrix', 'compose'] },
   { label: '治理', keys: ['registry', 'enterprise', 'settings'] },
+  { label: '支持', keys: ['feedback'] },
 ]
 
 export default function Sidebar({

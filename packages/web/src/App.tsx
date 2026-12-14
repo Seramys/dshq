@@ -4,7 +4,7 @@ import type { Report } from '@dshq/core'
 import CommandPalette from '@/components/CommandPalette'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import Sidebar from '@/components/Sidebar'
-import TitleBar from '@/components/TitleBar'
+import TitleBar, { NAV_ITEMS } from '@/components/TitleBar'
 import { useToast } from '@/components/Toaster'
 import RunIsolationDialog from '@/components/RunIsolationDialog'
 import { Card } from '@/components/ui'
@@ -36,6 +36,7 @@ import {
 } from '@/lib/layout'
 import EnterprisePage from '@/pages/EnterprisePage'
 import ComposePage from '@/pages/ComposePage'
+import FeedbackPage from '@/pages/FeedbackPage'
 import MatrixPage from '@/pages/MatrixPage'
 import OverviewPage from '@/pages/OverviewPage'
 import PluginDetailPage from '@/pages/PluginDetailPage'
@@ -100,7 +101,11 @@ function readViewFromHash(): View {
     if (kind === 'plugins') {
       return { kind: 'plugins', pluginId: rest.length ? decodeURIComponent(rest.join('/')) : undefined }
     }
-    if (['overview', 'matrix', 'compose', 'registry', 'enterprise', 'settings'].includes(kind)) {
+    if (
+      ['overview', 'matrix', 'compose', 'registry', 'enterprise', 'settings', 'feedback'].includes(
+        kind,
+      )
+    ) {
       return { kind: kind as ViewKind }
     }
   } catch {
@@ -124,6 +129,11 @@ export default function App() {
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null)
   const hostSidebarOpen = useHostSidebarOpen(embedded)
   const scrollRef = useRef<HTMLDivElement>(null)
+  // 反馈页的「当前页」写的是用户从哪来，而不是 feedback 自己。
+  const lastPageKind = useRef<ViewKind>('overview')
+  useEffect(() => {
+    if (view.kind !== 'feedback') lastPageKind.current = view.kind
+  }, [view.kind])
 
   useEffect(() => {
     const onResize = () => setWidth(window.innerWidth)
@@ -420,6 +430,11 @@ export default function App() {
     }
     if (view.kind === 'registry') return <RegistryPage reports={reports} />
     if (view.kind === 'enterprise') return <EnterprisePage />
+    if (view.kind === 'feedback') {
+      const fromLabel =
+        NAV_ITEMS.find((item) => item.key === lastPageKind.current)?.label ?? '概览'
+      return <FeedbackPage reports={reports} engineStatus={engineStatus} fromPage={fromLabel} />
+    }
     return (
       <SettingsPage
         theme={theme}

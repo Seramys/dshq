@@ -50,6 +50,7 @@ export default function CommandPalette({
       { id: 'registry', label: '打开注册表', group: '导航', run: () => onNavigate('registry') },
       { id: 'enterprise', label: '打开企业策略', group: '导航', run: () => onNavigate('enterprise') },
       { id: 'settings', label: '打开设置', group: '导航', run: () => onNavigate('settings') },
+      { id: 'feedback', label: '打开反馈', group: '导航', run: () => onNavigate('feedback') },
       { id: 'theme', label: '切换主题', group: '操作', run: onToggleTheme },
       { id: 'scan', label: '运行一次体检', group: '操作', run: onRunScan },
       ...reports.map((report) => ({

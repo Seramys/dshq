@@ -1,0 +1,10 @@
+{
+  "name": "dshq-corpus-session-event",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "description": "Regression fixture: subscribes to the two-argument `session/event`.",
+  "dsh": {
+    "description": "Corpus fixture: the probe must not emit a malformed session/event payload."
+  }
+}

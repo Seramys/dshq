@@ -1,0 +1,52 @@
+# 「dshq 误判了某个插件」的 issue 自动打上 needs-fixture。
+#
+# 规则：这类 issue 的修复必须补一个最小复现 fixture（examples/corpus/），
+# 否则不算修完。打标签只是第一步，fixture-guard 会在 PR 阶段强制执行。
+
+name: Issue needs fixture
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    name: label a misjudgement issue
+    runs-on: ubuntu-latest
+    if: contains(github.event.issue.body, 'dshq 误判')
+    steps:
+      - name: Add needs-fixture
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          set -uo pipefail
+          # 只认「已勾选」的复选框；模板里未勾选时正文里也有这段文字。
+          if ! printf '%s' "$BODY" | grep -qiE '^- \[[xX]\].*dshq 误判'; then
+            echo 'misjudgement checkbox is not checked; skip'
+            exit 0
+          fi
+          gh label create needs-fixture --repo "$REPO" --color FBCA04 --description "修复时必须补 examples/corpus/ 下的最小复现 fixture" 2>/dev/null || true
+          current=$(gh issue view "$NUMBER" --repo "$REPO" --json labels --jq '.labels[].name' 2>/dev/null || true)
+          if printf '%s\n' "$current" | grep -qx 'needs-fixture'; then
+            echo 'already labeled'
+            exit 0
+          fi
+          gh issue edit "$NUMBER" --repo "$REPO" --add-label needs-fixture
+          gh issue comment "$NUMBER" --repo "$REPO" --body "$(cat <<'EOF'
+          已标记 `needs-fixture`：这个 issue 指向 dshq 的误判（插件本身可以正常加载，是 dshq 的结论不对）。
+
+          修复时请同时做两件事，缺一不算完成：
+
+          1. 把最小复现加进 `examples/corpus/`，并在 `examples/corpus/corpus.json` 里写清 `dshq` 应该给出什么结论；
+          2. 在 PR 描述里写 `Fixes #<本 issue>`，CI 会检查这个 PR 是否带来了 fixture。
+
+          > 由 issue-needs-fixture 工作流自动添加。
+          EOF
+          )"

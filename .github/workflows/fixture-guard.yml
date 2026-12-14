@@ -1,0 +1,56 @@
+# 修复带 needs-fixture 标签的 issue 时，PR 必须带一个真实插件 fixture。
+#
+# 只看 PR 正文里显式关联的 issue（Fixes/Closes/Resolves #N）。没有关联 issue
+# 或 issue 没有 needs-fixture 时直接通过；有的话要求 diff 里出现
+# examples/corpus/ 下的文件。
+
+name: Fixture guard
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  guard:
+    name: fixture for needs-fixture issues
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check linked issues and changed files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -uo pipefail
+          issues=$(printf '%s' "$BODY" | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]]+#[0-9]+' | grep -oE '[0-9]+' | sort -u || true)
+          if [ -z "$issues" ]; then
+            echo 'no linked issues; nothing to guard'
+            exit 0
+          fi
+          needs=0
+          for issue in $issues; do
+            labels=$(gh issue view "$issue" --repo "$REPO" --json labels --jq '.labels[].name' 2>/dev/null || true)
+            if printf '%s\n' "$labels" | grep -qx 'needs-fixture'; then
+              echo "issue #$issue is labeled needs-fixture"
+              needs=1
+            fi
+          done
+          if [ "$needs" -eq 0 ]; then
+            echo 'no linked issue carries needs-fixture; pass'
+            exit 0
+          fi
+          files=$(gh pr view "$PR" --repo "$REPO" --json files --jq '.files[].path' 2>/dev/null || true)
+          if printf '%s\n' "$files" | grep -qE '^examples/corpus/'; then
+            echo 'fixture present in this PR'
+            exit 0
+          fi
+          echo '::error::这个 PR 关联的 issue 标了 needs-fixture，但改动里没有 examples/corpus/ 下的最小复现 fixture。'
+          echo '修一个「dshq 误判」类 issue，必须把复现加进 examples/corpus/ 并在 corpus.json 写清期望结论。'
+          exit 1

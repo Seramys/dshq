@@ -18,9 +18,15 @@ import type {
 } from './types.js'
 import { nodeVersion, osName } from './utils.js'
 
-/** DSH 自身装坏/起不来（而非插件缺陷）的典型错误。 */
+/**
+ * DSH 自身装坏/起不来（而非插件缺陷）的典型错误。
+ *
+ * 「在沙箱里装 DSH 运行时失败/超时」也归这里：那是 dshq 自己的测试环境
+ * （首次要下载约 790MB），和被测插件的质量无关。以前它会变成
+ * `runtime/dsh` + `compat/dsh-version` 两条 error，把插件打到 59 分 broken。
+ */
 function dshEnvironmentFailure(message: string): boolean {
-  return /does not provide an export|SyntaxError|Cannot find module|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ERR_REQUIRE_ESM|dump-config failed|沙箱准备失败|ERR_PNPM_PEER_DEP_ISSUES|unmet peer|peer dep|ERESOLVE|allow-version|peerDependencies/i.test(
+  return /does not provide an export|SyntaxError|Cannot find module|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ERR_REQUIRE_ESM|dump-config failed|沙箱准备失败|ERR_PNPM_PEER_DEP_ISSUES|unmet peer|peer dep|ERESOLVE|allow-version|peerDependencies|沙箱.*安装.*(超时|失败)|sandbox: .*(安装|timed out|install)|自身无法启动/i.test(
     message,
   )
 }
@@ -51,7 +57,14 @@ export async function runMatrix(
   const versions = options.matrixVersions ?? []
   const entries: MatrixEntry[] = []
   for (const [index, version] of versions.entries()) {
-    if (options.onMatrixVersion?.({ dshVersion: version, index, total: versions.length }) === false) {
+    if (
+      options.onMatrixVersion?.({
+        dshVersion: version,
+        index,
+        total: versions.length,
+        stage: 'prepare',
+      }) === false
+    ) {
       break
     }
     const testedAt = new Date().toISOString()
@@ -83,7 +96,20 @@ export async function runMatrix(
     }
     if (options.runtime === 'dsh') {
       try {
-        const real = await runRealDsh(analysis, { ...options, dshVersion: version })
+        const real = await runRealDsh(analysis, {
+          ...options,
+          dshVersion: version,
+          // 安装运行时这一步最慢，必须把进度透出去。
+          onMatrixVersion: options.onMatrixVersion
+            ? (info) =>
+                options.onMatrixVersion?.({
+                  ...info,
+                  index,
+                  total: versions.length,
+                  dshVersion: info.dshVersion || version,
+                }) ?? undefined
+            : undefined,
+        })
         const environmentFailure =
           real.ledger.errors.length > 0 && real.ledger.errors.every(dshEnvironmentFailure)
         const blocked =
@@ -127,7 +153,9 @@ export async function runMatrix(
             loaded: false,
             blocked: true,
             findings: [],
-            error: `DSH ${version} 自身无法启动：${message}`,
+            error: /安装|timed out|install/i.test(message)
+              ? `DSH ${version} 的沙箱运行时没能装好（dshq 测试环境问题，不计入插件缺陷）：${message}`
+              : `DSH ${version} 自身无法启动：${message}`,
           })
           continue
         }

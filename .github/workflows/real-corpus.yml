@@ -1,0 +1,98 @@
+# 真实插件语料库回归。
+#
+# 每次有真实插件暴露 dshq 的误判，就把最小复现加进 examples/corpus/，
+# 在 corpus.json 里写清 dshq 应该给出什么结论。这个工作流真跑 DSH 验收。
+#
+# 真跑太慢（每个 fixture 50s 起），不进每次 PR：
+#   - 每周一 02:30 UTC 定时跑
+#   - 手动触发
+#   - PR 打上 real-corpus 标签时跑该 PR
+#
+# 失败时（仅定时触发）会开一条 issue，避免安静地坏掉。
+
+name: Real corpus
+
+on:
+  schedule:
+    - cron: '30 2 * * 1'
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-corpus-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  corpus:
+    name: real plugin corpus
+    if: github.event_name != 'pull_request' || github.event.label.name == 'real-corpus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:core
+      - run: npm run build:cli
+      - name: Ensure labels exist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          gh label create real-corpus --repo "$REPO" --color BFD4F2 --description "真实插件语料库回归（PR 打此标签会真跑 DSH）" 2>/dev/null || true
+          gh label create needs-fixture --repo "$REPO" --color FBCA04 --description "修复时必须补 examples/corpus/ 下的最小复现 fixture" 2>/dev/null || true
+      - name: Cache DSH installs
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dsh-cache
+          key: dsh-real-corpus-${{ runner.os }}
+      - name: Run the corpus
+        shell: bash
+        env:
+          DSHQ_DSH_CACHE: ${{ runner.temp }}/dsh-cache
+        run: node scripts/real-corpus.mjs --dsh-cache "$RUNNER_TEMP/dsh-cache"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-corpus-reports
+          path: reports/real-corpus/
+          if-no-files-found: warn
+      - name: Open an issue on scheduled failure
+        if: failure() && github.event_name == 'schedule'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          title='[real-corpus] 真实插件语料库回归失败'
+          existing=$(gh issue list --repo "$REPO" --state open --search "$title in:title" --json number --jq '.[0].number' 2>/dev/null || true)
+          body=$(cat <<'EOF'
+          每周定时的真实插件语料库回归失败了。
+
+          - 失败的是哪一条、报了什么：见本次 workflow 的日志与 `real-corpus-reports` artifact
+          - 复现：`node scripts/real-corpus.mjs --only <fixture-id>`
+          - 修好后请把 fixture 的期望更新到 `examples/corpus/corpus.json`
+
+          > 由 real-corpus 工作流自动创建。修好后关闭即可。
+          EOF
+          )
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$REPO" --body "$body" && echo "commented on #$existing"
+          else
+            gh label create real-corpus --repo "$REPO" --color BFD4F2 --description "真实插件语料库回归" 2>/dev/null || true
+            gh issue create --repo "$REPO" --title "$title" --body "$body" --label real-corpus && echo "opened a new issue"
+          fi

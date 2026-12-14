@@ -26,6 +26,28 @@ $env:DSHQ_DSH_CACHE="D:/dshq/.dshq/cache"
 npx vitest run packages/core/tests/real-dsh.test.ts
 ```
 
+## 真实插件语料库（real corpus）
+
+mock 测试覆盖不到真实 DSH 的行为，`session/event` 签名、加载耗时口径、loader entry
+识别、无 inject 插件的加载竞争这几类问题，全部只在真实模式暴露。所以真实插件的
+最小复现要沉淀成语料库，bug 修完不能再坏。
+
+```bash
+node scripts/real-corpus.mjs                 # 全部 fixture，真跑 DSH
+node scripts/real-corpus.mjs --only baseline # 只跑一条
+node scripts/real-corpus.mjs --keep-temp     # 保留临时 profile，方便看事件日志
+```
+
+- fixture 位于 `examples/corpus/`，期望写在 `examples/corpus/corpus.json`：
+  `noObservedErrors`、`forbidRules`、`requireRules`、`minEffects`、`maxLoadTimeMs`、
+  `scenarioMustPass`、`scenarioSkippedEvent`。
+- CI：`.github/workflows/real-corpus.yml`。每周一 02:30 UTC 定时跑，也可手动触发；
+  PR 打上 `real-corpus` 标签时跑该 PR。失败会在定时任务上自动开 issue。
+- **规则**：修「dshq 误判了某个插件」类 issue 时，必须同时补 fixture。
+  issue 模板里勾选「这是 dshq 误判」会自动打 `needs-fixture` 标签；
+  `fixture-guard` 工作流会检查关联 PR 是否改动了 `examples/corpus/`，
+  没带 fixture 的修复直接红。
+
 - 重新生成 README 截图（需要 Chrome，且 `npm run dev:web` 正在运行）：
 
 ```bash
