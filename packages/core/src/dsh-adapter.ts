@@ -101,6 +101,8 @@ export interface DshEvent {
     id?: string
     steps?: Array<{ name: string; status: string; error?: string; durationMs?: number }>
     events?: string[]
+    /** 探针跳过的双参数事件（如 session/event）：它无法构造真实 session。 */
+    skipped?: string[]
     errors?: string[]
     durationMs?: number
     tools?: Array<{ name: string; status: string; error?: string; result?: unknown }>
@@ -880,6 +882,9 @@ export function buildRealLedger(
   const active = snapshots.find((event) => event.data?.state === 'active')
   const failed = snapshots.find((event) => event.data?.state === 'failed')
   const disposed = [...snapshots].reverse().find((event) => event.data?.state === 'disposed')
+  // 插件自己开始加载的那一刻。probe/load 是探针启动时间，比目标插件 apply()
+  // 早得多——用它会把这个插件的耗时算上整个宿主启动。
+  const loading = snapshots.find((event) => event.data?.state === 'loading')
   const probeLoad = events.find((event) => event.type === 'probe/load')
   const processExit = [...events].reverse().find((event) => event.type === 'process/exit')
 
@@ -933,12 +938,24 @@ export function buildRealLedger(
   }
   if (active && !disposed) errors.push('no dispose snapshot observed')
 
+  // loadTimeMs 只统计「插件自己从 loading 到 active」这一段。
+  //
+  // 旧实现用 `active.t - probeLoad.t`，而 probe/load 写在探针启动时，于是这个
+  // 数字包含了探针注入 → Cordis 启动 → 整棵宿主插件树加载 → 目标插件 apply。
+  // 实测：costacean 报 4419ms，但同一份事件里 loading +1676ms、active +1689ms，
+  // 插件自身只有 13ms。口径不对会让所有真实插件都超预算。
+  const loadStart = loading?.t ?? probeLoad?.t
+  const loadTimeMs = active && loadStart ? Math.max(0, active.t - loadStart) : 0
+  // 没有 loading 快照时（老探针）退回旧口径，但标记出来，避免把宿主启动算成插件耗时。
+  const loadTimeIncludesHostBoot = !loading && Boolean(active && probeLoad)
+
   return {
     records: [...records, ...lateRecords],
     loadOrder: [...effects, ...lateEffects],
     unloadOrder: [...effects, ...lateEffects].reverse(),
     duplicateRegistrations,
-    loadTimeMs: active && probeLoad ? Math.max(0, active.t - probeLoad.t) : 0,
+    loadTimeMs,
+    ...(loadTimeIncludesHostBoot ? { loadTimeIncludesHostBoot: true } : {}),
     unloadTimeMs: processExit && killAt ? Math.max(0, processExit.t - killAt) : 0,
     activated: active ? [target] : [],
     deactivated: disposed ? [target] : [],
@@ -1967,6 +1984,7 @@ ${summarizePnpmOutput(result.stderr ?? '', result.stdout ?? '')}`,
 
     const scenarioErrors = scenarioEvent?.data?.errors ?? []
     const scenarioEventList = scenarioEvent?.data?.events ?? []
+    const scenarioSkipped = scenarioEvent?.data?.skipped ?? []
     const scenarioToolResults = scenarioEvent?.data?.tools ?? []
     const scenarioDurationMs = Number(scenarioEvent?.data?.durationMs ?? 0)
     const scenarioStartedAt = Date.now() - scenarioDurationMs
@@ -2008,6 +2026,9 @@ ${summarizePnpmOutput(result.stderr ?? '', result.stdout ?? '')}`,
         error: tool.error,
       }
     })
+    const scenarioSkippedNote = scenarioSkipped.length
+      ? `，跳过 ${scenarioSkipped.join('、')}（探针无法构造真实的 session 上下文）`
+      : ''
     const scenarioAssertions = [
       {
         kind: 'noError',
@@ -2015,7 +2036,7 @@ ${summarizePnpmOutput(result.stderr ?? '', result.stdout ?? '')}`,
         message:
           scenarioErrors.length > 0
             ? `执行报错：${scenarioErrors[0]}`
-            : `已发射 ${scenarioEventList.length} 个事件，成功调用 ${scenarioToolResults.filter((tool) => tool.status === 'ok').length}/${scenarioToolCalls.length} 个工具，没有报错`,
+            : `已发射 ${scenarioEventList.length} 个事件，成功调用 ${scenarioToolResults.filter((tool) => tool.status === 'ok').length}/${scenarioToolCalls.length} 个工具，没有报错${scenarioSkippedNote}`,
       },
       ...scenarioToolCalls.map((call) => {
         const result = scenarioToolResults.find((tool) => tool.name === call.name)
@@ -2033,8 +2054,12 @@ ${summarizePnpmOutput(result.stderr ?? '', result.stdout ?? '')}`,
     ]
     const scenarioPassed =
       scenarioErrors.length === 0 && scenarioAssertions.every((assertion) => assertion.passed)
+    // 只有被跳过的事件（例如插件只订阅 session/event）也要出一条场景结果，
+    // 否则用户会以为「没有场景」，而不是「这件事没测到」。
     const hasScenarioContent =
-      scenarioEventList.length > 0 || scenarioToolResults.length > 0
+      scenarioEventList.length > 0 ||
+      scenarioToolResults.length > 0 ||
+      scenarioSkipped.length > 0
     const scenarios: ScenarioResult[] = !multi && scenarioEvent && hasScenarioContent
       ? [
           {

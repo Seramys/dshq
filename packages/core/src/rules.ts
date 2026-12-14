@@ -364,6 +364,9 @@ export const RULES: RuleDefinition[] = [
     id: 'perf/load-time-budget',
     dimension: 'performance',
     evaluate: ({ ledger, options }) => {
+      // 口径包含宿主启动时（老探针没有 loading 快照），这个数字和插件本身
+      // 无关，不能拿来扣分。
+      if (ledger.loadTimeIncludesHostBoot) return []
       const budget = options.loadTimeBudgetMs ?? 500
       if (ledger.loadTimeMs <= budget) return []
       return [

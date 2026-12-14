@@ -141,6 +141,22 @@ export function apply(ctx) {
     return labels
   }
 
+  /**
+   * 双参数 / 需要真实上下文的会话事件：探针没法伪造一个可信的 session。
+   *
+   * 伪造 `{}` 当 session、`undefined` 当 event 会让监听器崩在读 `event.seq` 上，
+   * 于是「探针不会构造这个事件」被记成插件缺陷。真实宿主发的是完整 session
+   * 与带 seq/type/time/data 的事件，探针做不到同等保真，所以直接跳过，
+   * 并在结果里说明跳过了哪些，不静默吞掉。
+   */
+  const SKIP_EVENTS = new Set(['session/event', 'session/created', 'session/disposed'])
+
+  /** 按真实签名构造 emit 参数；未知事件沿用单参数空 payload。 */
+  const scenarioPayload = (event) => {
+    if (SKIP_EVENTS.has(event)) return []
+    return [{}]
+  }
+
   const runScenarioEvents = async (fiber) => {
     if (scenarioAttempted) return
     const allEffects = collectEffectLabels()
@@ -160,11 +176,19 @@ export function apply(ctx) {
     const errors = []
     const toolResults = []
     const emitted = new Set()
+    const skipped = []
     const emitEvent = async (event) => {
       if (emitted.has(event)) return
       emitted.add(event)
+      if (SKIP_EVENTS.has(event)) {
+        skipped.push(event)
+        return
+      }
       try {
-        const result = ctx.emit?.(event, {})
+        // 有些事件不是单参数：`session/event` 的监听器签名是 `(session, event)`，
+        // 只发 `{}` 会让监听器读到 `undefined.seq`，把正常插件误判成有缺陷。
+        // 这类事件要么按真实签名构造 payload，要么直接跳过（见 SKIP_EVENTS）。
+        const result = ctx.emit?.(event, ...scenarioPayload(event))
         if (result && typeof result.then === 'function') await result
       } catch (error) {
         errors.push(`${event}: ${error instanceof Error ? error.message : String(error)}`)
@@ -217,7 +241,8 @@ export function apply(ctx) {
 
     await new Promise((resolve) => setTimeout(resolve, 300))
     write('scenario/result', {
-      events: [...emitted],
+      events: [...emitted].filter((event) => !SKIP_EVENTS.has(event)),
+      skipped,
       tools: toolResults,
       errors,
       effects: [...finalEffects],

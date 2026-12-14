@@ -34,7 +34,8 @@ describe('buildRealLedger', () => {
     expect(ledger.records.map((record) => record.kind)).toEqual(['config', 'tool', 'event'])
     expect(ledger.records.every((record) => record.revertedAt)).toBe(true)
     expect(ledger.records.every((record) => !record.leaked)).toBe(true)
-    expect(ledger.loadTimeMs).toBe(300)
+    // loading@1200 → active@1300：只算插件自己这一段，不含探针启动。
+    expect(ledger.loadTimeMs).toBe(100)
     expect(ledger.unloadTimeMs).toBe(300)
     expect(ledger.errors).toEqual([])
   })
@@ -101,6 +102,35 @@ describe('buildRealLedger', () => {
     // 激活失败（errors 已覆盖），所以真实模式必须放弃标签级重复判定；
     // 能看到注册名的 mock 模式仍保留这条规则。
     expect(ledger.duplicateRegistrations).toEqual([])
+  })
+
+  it('measures load time from the loading snapshot, not from probe boot', () => {
+    // 真实事件：probe/load 在探针启动时写入，比目标插件 apply() 早得多。
+    // 用 active - probeLoad 会把整棵宿主插件树的启动时间算到这一个插件头上。
+    const events: DshEvent[] = [
+      { type: 'probe/load', t: 1000, data: { target: 'demo' } },
+      { type: 'plugin/snapshot', t: 2676, data: { name: 'demo', state: 'loading', effects: [] } },
+      {
+        type: 'plugin/snapshot',
+        t: 2689,
+        data: { name: 'demo', state: 'active', effects: [] },
+      },
+      { type: 'plugin/snapshot', t: 3000, data: { name: 'demo', state: 'disposed', effects: [] } },
+      { type: 'process/exit', t: 3100, data: {} },
+    ]
+    const ledger = buildRealLedger(events, 'demo', 2900)
+    expect(ledger.loadTimeMs).toBe(13)
+    expect(ledger.loadTimeIncludesHostBoot).toBeUndefined()
+  })
+
+  it('flags the old measurement when no loading snapshot exists', () => {
+    // 老探针只写 active；这时数字包含宿主启动，规则层据此不扣分。
+    const events = base.filter(
+      (event) => !(event.type === 'plugin/snapshot' && event.data?.state === 'loading'),
+    )
+    const ledger = buildRealLedger(events, 'demo', 1800)
+    expect(ledger.loadTimeMs).toBe(300)
+    expect(ledger.loadTimeIncludesHostBoot).toBe(true)
   })
 
   it('reports a failed activation', () => {

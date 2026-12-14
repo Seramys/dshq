@@ -118,6 +118,11 @@ export interface EffectLedger {
   unloadOrder: string[]
   duplicateRegistrations: string[]
   loadTimeMs: number
+  /**
+   * loadTimeMs 用了旧口径（探针启动 → active），包含宿主启动时间。
+   * 只有老探针没有 loading 快照时才会为 true；这种情况下加载耗时不参与评分。
+   */
+  loadTimeIncludesHostBoot?: boolean
   unloadTimeMs: number
   activated: string[]
   deactivated: string[]
