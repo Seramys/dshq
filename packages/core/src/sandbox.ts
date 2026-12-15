@@ -791,6 +791,8 @@ export async function ensureSandboxDsh(options: {
   version: string
   hostCacheDir: string
   timeoutMs?: number
+  /** 宿主配置的 npm registry；容器默认走 npmjs.org，国内常超时。 */
+  registry?: string
   log?: (message: string) => void
 }): Promise<SandboxDshRuntime> {
   const { runtime, version, hostCacheDir } = options
@@ -890,7 +892,7 @@ export async function ensureSandboxDsh(options: {
       `cd ${inner}`,
       `rm -rf node_modules package-lock.json`,
       `printf '%s' '{"name":"dshq-sandbox-runtime","private":true,"dependencies":{"@deepseek-ai/dsh":"${version}","pnpm":"9"}}' > package.json`,
-      `printf '%s\\n' 'ignore-workspace-root-check=true' 'manage-package-manager-versions=false' > ${inner}/.npmrc`,
+      `printf '%s\\n' 'ignore-workspace-root-check=true' 'manage-package-manager-versions=false'${options.registry ? ` 'registry=${options.registry}'` : ''} > ${inner}/.npmrc`,
       // DSH 依赖原生模块（node-addon-require-builtin），必须在 Linux 里跑安装脚本
       // 才能把平台预编译包链到 build/napi；跳过脚本会让它缺失。
       `(${npmInstall} || (echo 'dshq: npm install failed, retrying once...' && sleep 2 && ${npmInstall}))`,

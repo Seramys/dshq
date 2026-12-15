@@ -12,6 +12,23 @@ import { cn } from '@/lib/utils'
 
 const EASE = [0.22, 1, 0.36, 1] as const
 
+/** 矩阵每个阶段的人话说明；最慢的两步（装运行时、装测试 profile）单独点名。 */
+const STAGE_LABEL: Record<string, string> = {
+  prepare: '准备测试 profile',
+  'install-runtime': '正在下载 DSH 运行时（首次约 790MB，之后走缓存）',
+  'install-profile': '正在安装测试 profile（pnpm 装 700+ 个包，几分钟）',
+  boot: '正在启动 DSH',
+  probe: '正在加载/卸载插件',
+  done: '收尾中',
+}
+
+function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds} 秒`
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分钟`
+}
+
 export default function MatrixPage({
   reports,
   scanning = false,
@@ -100,8 +117,10 @@ export default function MatrixPage({
               · 正在测 {engineStatus.matrixProgress.plugin} @ DSH{' '}
               {engineStatus.matrixProgress.dshVersion}（
               {engineStatus.matrixProgress.index + 1}/{engineStatus.matrixProgress.total}）
-              {engineStatus.matrixProgress.stage === 'install-runtime' &&
-                ' · 正在下载 DSH 运行时（首次约 790MB，需几分钟）'}
+              {STAGE_LABEL[engineStatus.matrixProgress.stage ?? ''] &&
+                ` · ${STAGE_LABEL[engineStatus.matrixProgress.stage!]}`}
+              {engineStatus.matrixProgress.elapsedSeconds !== undefined &&
+                ` · 已 ${formatElapsed(engineStatus.matrixProgress.elapsedSeconds)}`}
             </span>
           )}
           {scanning && !engineStatus?.matrixProgress && (
@@ -216,10 +235,15 @@ export default function MatrixPage({
               正在真实体检
               {engineStatus?.current ? `：${engineStatus.current}` : '…'}
               {engineStatus?.queued ? ` · 队列 ${engineStatus.queued}` : ''}
-              {engineStatus?.matrixProgress?.stage === 'install-runtime' && (
-                <span className="ml-1 text-[var(--warn-fg)]">
-                  · 正在下载 DSH {engineStatus.matrixProgress.dshVersion} 运行时（约 790MB，
-                  首次需数分钟；之后会缓存复用）
+              {engineStatus?.matrixProgress?.stage &&
+                STAGE_LABEL[engineStatus.matrixProgress.stage] && (
+                  <span className="ml-1 text-[var(--warn-fg)]">
+                    · {STAGE_LABEL[engineStatus.matrixProgress.stage]}
+                  </span>
+                )}
+              {engineStatus?.matrixProgress?.elapsedSeconds !== undefined && (
+                <span className="ml-1 tabular-nums">
+                  · 已 {formatElapsed(engineStatus.matrixProgress.elapsedSeconds)}
                 </span>
               )}
             </span>

@@ -459,11 +459,14 @@ export interface DoctorOptions {
     index: number
     total: number
     /**
-     * 这一格现在在做什么。矩阵里最久的一步是首次安装 DSH 运行时（约 790MB），
-     * 以前界面只显示「矩阵运行中」，用户会以为卡死。
+     * 这一格现在在做什么。矩阵里最久的两步是首次安装 DSH 运行时（约 790MB）
+     * 和在容器里装测试 profile（pnpm 装 700+ 个包，Windows bind mount 上
+     * 实测 3–10 分钟）。以前界面只显示「矩阵运行中」，用户会以为卡死。
      */
-    stage?: 'prepare' | 'install-runtime' | 'boot' | 'probe' | 'done'
+    stage?: 'prepare' | 'install-runtime' | 'install-profile' | 'boot' | 'probe' | 'done'
     detail?: string
+    /** 这一格从开始到现在已经过了多少秒（UI 显示「已 3 分 20 秒」）。 */
+    elapsedSeconds?: number
   }) => boolean | void
   /** 命令行临时豁免，形如 `rule:target`；与 dshq.config.json 的 accept 同一套匹配。 */
   accept?: string[]

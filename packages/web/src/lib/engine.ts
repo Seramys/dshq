@@ -26,9 +26,11 @@ export interface EngineStatus {
     dshVersion: string
     index: number
     total: number
-    /** 当前这一步；首次安装 DSH 运行时（约 790MB）最慢。 */
-    stage?: 'prepare' | 'install-runtime' | 'boot' | 'probe' | 'done'
+    /** 当前这一步：装运行时、装测试 profile 都要几分钟。 */
+    stage?: 'prepare' | 'install-runtime' | 'install-profile' | 'boot' | 'probe' | 'done'
     detail?: string
+    /** 这一格从开始到现在已经过了多少秒。 */
+    elapsedSeconds?: number
   } | null
   smartVersions: string[]
   smartVersionsReason: string

@@ -302,6 +302,30 @@ function templateExtras(template: ProfileTemplate): string[] {
   }
 }
 
+/**
+ * 宿主实际生效的 npm registry。
+ *
+ * 沙箱里 `dsh plugin add` 是一次真实 pnpm 安装，容器默认走 registry.npmjs.org。
+ * 国内网络对它经常 ERR_SOCKET_TIMEOUT，而用户本机通常已经配了镜像；
+ * 让沙箱沿用同一份配置，既快也避免「本机能装、体检装不上」的假失败。
+ */
+async function readHostRegistry(): Promise<string | undefined> {
+  if (process.env.DSHQ_NPM_REGISTRY) return process.env.DSHQ_NPM_REGISTRY
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+  try {
+    const result = await execa(npm, ['config', 'get', 'registry'], {
+      reject: false,
+      timeout: 20_000,
+      windowsHide: true,
+      shell: process.platform === 'win32',
+    })
+    const registry = (result.stdout ?? '').trim()
+    return /^https?:\/\//.test(registry) ? registry : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function readInstalledDshVersion(dshRoot: string): Promise<string | undefined> {
   try {
     const manifest = JSON.parse(
@@ -1245,6 +1269,9 @@ export async function runRealDsh(
     innerProbeDir = staging.toInner(probeDir)
   }
 
+  // 宿主配置的 npm registry。容器里默认走 registry.npmjs.org，国内网络常超时；
+  // 用户本机配了镜像就应该沿用。DSHQ_NPM_REGISTRY 可显式覆盖。
+  const hostRegistry = await readHostRegistry()
   const baseEnv = { ...process.env, DSH_HOME: innerHome }
   // 沙箱里不继承宿主环境：假 HOME、只带 locale/TZ，敏感变量（AWS_*、
   // GITHUB_TOKEN、SSH_AUTH_SOCK、npm token…）默认不可见。
@@ -1300,6 +1327,8 @@ export async function runRealDsh(
           detail: `正在下载 DSH ${command.version} 运行时（约 790MB，首次较慢）`,
         })
       },
+      // 沿用宿主的 registry，避免容器里走 npmjs.org 超时。
+      registry: await readHostRegistry(),
     })
     sandboxDshBin = runtime.binPath
     sandboxRuntimeNode = runtime.nodeVersion
@@ -1355,9 +1384,29 @@ export async function runRealDsh(
     }
     if (staging) {
       // pnpm 会读取 cwd 的 .npmrc；写在 job 目录里比环境变量更可靠。
+      //
+      // 必须带上宿主配置的 registry：容器里默认走 registry.npmjs.org，
+      // 国内网络经常 ERR_SOCKET_TIMEOUT（实测装一个插件重试到超时），
+      // 用户本机可能已经配了镜像（npmmirror 等），没有理由不用。
+      if (args[0] === 'plugin' && args.includes('add')) {
+        // 装测试 profile 是矩阵里最慢的一步之一（pnpm 装 700+ 个包，
+        // Windows bind mount 上 3–10 分钟）。把阶段和已用时间透出去，
+        // 界面据此显示「正在安装测试 profile · 已 3 分 20 秒」。
+        options.onMatrixVersion?.({
+          dshVersion: command.version,
+          index: 0,
+          total: 1,
+          stage: 'install-profile',
+          detail: `正在安装测试 profile（pnpm 装 700+ 个包，Windows 上需要几分钟）`,
+        })
+      }
       await writeFile(
         path.join(tempDir, '.npmrc'),
-        'ignore-workspace-root-check=true\nmanage-package-manager-versions=false\n',
+        [
+          'ignore-workspace-root-check=true',
+          'manage-package-manager-versions=false',
+          ...(hostRegistry ? [`registry=${hostRegistry}`] : []),
+        ].join('\n') + '\n',
         'utf8',
       ).catch(() => {})
     }
@@ -1650,7 +1699,7 @@ ${summarizePnpmOutput(result.stderr ?? '', result.stdout ?? '')}`,
           ],
           network: options.allowNetwork === true,
           volumes: sandboxVolumes,
-      certsVolume: sandboxCertsVolume,
+          certsVolume: sandboxCertsVolume,
           env: childEnv as Record<string, string>,
         })
       : [...command.args, '--profile', profile, '--patch', patchFile]

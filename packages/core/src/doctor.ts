@@ -95,11 +95,13 @@ export async function runMatrix(
       continue
     }
     if (options.runtime === 'dsh') {
+      const versionStartedAt = Date.now()
       try {
         const real = await runRealDsh(analysis, {
           ...options,
           dshVersion: version,
-          // 安装运行时这一步最慢，必须把进度透出去。
+          // 安装运行时与装测试 profile 这两步最慢，必须把进度和已用时间透出去，
+          // 否则界面几分钟没有变化，用户会以为卡死。
           onMatrixVersion: options.onMatrixVersion
             ? (info) =>
                 options.onMatrixVersion?.({
@@ -107,6 +109,7 @@ export async function runMatrix(
                   index,
                   total: versions.length,
                   dshVersion: info.dshVersion || version,
+                  elapsedSeconds: Math.round((Date.now() - versionStartedAt) / 1000),
                 }) ?? undefined
             : undefined,
         })
