@@ -11,6 +11,8 @@ import { Card } from '@/components/ui'
 import { loadReports } from '@/lib/data'
 import {
   checkUpdate,
+  INSTALLED_VERSION_KEY,
+  isNewer,
   runUpdateWithProgress,
   UPDATE_POLL_MS,
   type UpdateInfo,
@@ -287,7 +289,12 @@ export default function App() {
       if (document.visibilityState === 'hidden') return
       const { info } = await checkUpdate()
       if (cancelled) return
-      setUpdateInfo(info && info.hasUpdate ? info : null)
+      // 刚更新完、进程还没重启时，旧进程报的 current 仍是老版本，
+      // 轮询会把「有更新」又设回来。装过的版本记在 sessionStorage 里，
+      // 只要 latest 不超过它就不再显示按钮。
+      const installed = sessionStorage.getItem(INSTALLED_VERSION_KEY)
+      const stillOld = info?.hasUpdate && (!installed || isNewer(info.latest, installed))
+      setUpdateInfo(stillOld ? info : null)
       // 控制台冷启动时 npm view 要两秒多，先回 pending；几秒后自动补一刀。
       if (info?.pending) retry = window.setTimeout(() => void check(), 3000)
     }
@@ -311,10 +318,23 @@ export default function App() {
     if (updateProgress?.running) return
     setUpdateProgress({ running: true, stage: 'prepare', percent: 2, message: '准备更新…' })
     const result = await runUpdateWithProgress(setUpdateProgress)
+    if (result.ok) {
+      // 更新成功就立刻撤掉按钮，不等下一次轮询：用户已经装好了，
+      // 还挂着「更新」按钮会让人以为没生效。
+      setUpdateInfo(null)
+      // 记下装到的版本：进程重启前旧进程报的 current 还是老版本，
+      // 轮询会把「有更新」又设回来，这个记录用来压掉它。
+      if (updateInfo?.latest) sessionStorage.setItem(INSTALLED_VERSION_KEY, updateInfo.latest)
+      setUpdateProgress((current) =>
+        current
+          ? { ...current, running: true, stage: 'restart', percent: 100, message: '下载完成，正在重启插件…' }
+          : current,
+      )
+    }
     toast(result.message, result.ok ? 'success' : 'error')
-    if (result.ok) setUpdateInfo(null)
     if (result.restart) {
       // 控制台正在重启；等插件把它拉起来后自动刷新。
+      // 这段时间进度条保持在 100% 的「正在重启插件…」，不会退回「更新」按钮。
       setTimeout(() => window.location.reload(), 6000)
       return
     }

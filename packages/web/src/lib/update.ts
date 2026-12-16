@@ -138,3 +138,19 @@ export async function runUpdateWithProgress(
 
 /** 右上角定时检查的间隔：30 分钟；页面隐藏时不检查。 */
 export const UPDATE_POLL_MS = 30 * 60 * 1000
+
+/** 刚装到的版本记在这里，进程重启前用它压掉过期的「有更新」提示。 */
+export const INSTALLED_VERSION_KEY = 'dshq.installedVersion'
+
+/** a 是否比 b 新（只比数字段，和 CLI 的 compareVersions 同口径）。 */
+export function isNewer(a: string, b: string): boolean {
+  const parse = (value: string): number[] =>
+    value.split(/[.+-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : 0))
+  const left = parse(a)
+  const right = parse(b)
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const diff = (left[index] ?? 0) - (right[index] ?? 0)
+    if (diff !== 0) return diff > 0
+  }
+  return false
+}

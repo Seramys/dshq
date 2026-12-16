@@ -271,11 +271,15 @@ export async function applyUpdate(
   })
 
   const finish = (result: ApplyUpdateResult): ApplyUpdateResult => {
+    // 成功但需要重启时，进度必须保持在 running，并停在 100%：
+    // 进程要 1 秒多才真正退出，如果这时把 running 设成 false，界面会先退回
+    // 「更新」按钮，再等重启——用户看到的就是「进度闪一下就没了」。
+    const restarting = result.ok && result.restart === true
     setProgress({
-      running: false,
-      stage: result.ok ? (result.restart ? 'restart' : 'done') : 'failed',
+      running: restarting,
+      stage: result.ok ? (restarting ? 'restart' : 'done') : 'failed',
       percent: result.ok ? 100 : progress.percent,
-      message: result.message,
+      message: restarting ? '下载完成，正在重启插件…' : result.message,
       finishedAt: new Date().toISOString(),
       result,
     })

@@ -107,7 +107,9 @@ export default function TitleBar({
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        {update && updateProgress?.running && (
+        {/* 更新进行中（含最后的重启阶段）只显示进度，不再显示「更新」按钮。
+            条件不能依赖 update：更新成功后会立刻把 update 清空。 */}
+        {updateProgress?.running && (
           <div
             className="relative flex items-center gap-1 overflow-hidden rounded-full border border-[var(--brand-border)] bg-[var(--brand-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--brand-fg)]"
             title={updateProgress.message}
@@ -120,7 +122,11 @@ export default function TitleBar({
               aria-hidden="true"
             />
             <RefreshCw className="relative h-3 w-3 animate-spin" />
-            <span className="relative tabular-nums">{Math.round(updateProgress.percent)}%</span>
+            {updateProgress.percent >= 100 ? (
+              <span className="relative">正在重启插件…</span>
+            ) : (
+              <span className="relative tabular-nums">{Math.round(updateProgress.percent)}%</span>
+            )}
           </div>
         )}
         {update && !updateProgress?.running && (

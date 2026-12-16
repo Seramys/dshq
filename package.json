@@ -1,7 +1,7 @@
 {
   "name": "dshq",
   "private": true,
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "DSHQ — DSH plugin quality platform",
   "type": "module",
   "workspaces": [
@@ -11,7 +11,7 @@
     "build": "npm run build -w @dshq/core && npm run build -w @dshq/web && npm run build -w @dshq/cli && npm run build -w @dshq/registry && npm run build -w @dshq/dsh-plugin",
     "build:core": "npm run build -w @dshq/core",
     "build:cli": "npm run build -w @dshq/cli",
-    "build:web": "npm run build -w @dshq/web",
+    "build:web": "npm run build -w @dshq/web && node scripts/copy-web-dist.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p packages/cli/tsconfig.json && tsc --noEmit -p packages/registry/tsconfig.json && tsc --noEmit -p packages/dsh-plugin/tsconfig.json && tsc --noEmit -p packages/web/tsconfig.json",
     "readme:plugin": "node scripts/sync-plugin-readme.mjs",
