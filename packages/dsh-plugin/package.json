@@ -1,6 +1,6 @@
 {
   "name": "@dshq/dsh-plugin",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
@@ -23,7 +23,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.2.2-rc.5"
+      "dsh": ">=0.2.0-rc.1"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -37,13 +37,13 @@
     "description": "DSHQ —— DSH 插件质量门禁：真实加载/卸载、effect 泄漏、质量分与 CI 判定。"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.2.2-rc.5",
+    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-0",
     "react": ">=19"
   },
   "dependencies": {
-    "@dshq/cli": "2.1.1",
-    "@dshq/core": "2.1.1",
-    "@dshq/registry": "2.1.1"
+    "@dshq/cli": "2.1.2",
+    "@dshq/core": "2.1.2",
+    "@dshq/registry": "2.1.2"
   },
   "license": "MIT",
   "engines": {
